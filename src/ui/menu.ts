@@ -17,7 +17,8 @@ let current: Menu | null = null;
 export class Menu {
   el: HTMLElement;
   private onDocDown = (e: MouseEvent) => {
-    if (!this.el.contains(e.target as Node)) this.close();
+    const t = e.target as Node;
+    if (!this.el.contains(t) && !this.subEls.some((s) => s.contains(t))) this.close();
   };
   private onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {

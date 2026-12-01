@@ -97,7 +97,8 @@ module.exports = async (t) => {
   if (await cell.count()) {
     await cell.first().click();
     await page.waitForTimeout(300);
-    t.check('clicking a table cell edits that row', (await editor('return ed.state.doc.lineAt(ed.state.selection.main.head).text;')).includes('Command palette') || (await page.evaluate(() => document.activeElement?.textContent ?? '')).includes('Command palette'));
+    t.check('clicking a table cell edits it in place', (await page.evaluate(() => document.activeElement?.value ?? '')) === 'Command palette');
+    await page.keyboard.press('Escape');
   } else t.check('table widget present', false);
 
   // Image paste goes to the attachment folder

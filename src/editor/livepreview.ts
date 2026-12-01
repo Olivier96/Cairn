@@ -4,10 +4,12 @@ import { syntaxTree } from '@codemirror/language';
 import type { SyntaxNode } from '@lezer/common';
 import { app } from '../app';
 import { parseLinkText, splitFrontmatter, isExternalUrl } from '../core/parse';
-import { calloutIcon, calloutKind, fillEmbed, renderMarkdown, renderProperties, attachLinkHandlers } from '../core/render';
+import { calloutIcon, calloutKind, fillEmbed, renderMarkdown, attachLinkHandlers } from '../core/render';
 import { h, icon } from '../ui/dom';
 import { mathElement } from '../core/math';
 import { codeBlockRenderer, renderCodeBlock } from '../core/extensions';
+import { PropertiesEditorWidget, refreshProperties } from './properties-editor';
+import { TableEditorWidget } from './table-editor';
 
 /** The path of the note being edited (used to resolve links). */
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? '' });
@@ -271,34 +273,6 @@ abstract class BlockWidget extends WidgetType {
   }
 }
 
-class TableWidget extends BlockWidget {
-  toDOM(view: EditorView): HTMLElement {
-    const dom = h('div', { class: 'cm-table-widget markdown-rendered' });
-    void renderMarkdown(this.source, dom, { sourcePath: this.sourcePath }).then(() => view.requestMeasure());
-    const lines = this.source.split('\n');
-    this.wire(view, dom, (e) => {
-      const cell = (e.target as HTMLElement).closest('td, th') as HTMLTableCellElement | null;
-      const row = cell?.parentElement as HTMLTableRowElement | null;
-      if (!cell || !row) return 0;
-      const inHead = row.parentElement?.tagName === 'THEAD';
-      const rowIdx = inHead ? 0 : row.sectionRowIndex + 2;
-      let offset = lines.slice(0, rowIdx).reduce((n, l) => n + l.length + 1, 0);
-      const text = lines[rowIdx] ?? '';
-      let pipes = 0;
-      const want = cell.cellIndex + (text.trimStart().startsWith('|') ? 1 : 0);
-      for (let i = 0; i < text.length; i++) {
-        if (text[i] === '|' && text[i - 1] !== '\\') pipes++;
-        if (pipes === want) {
-          offset += i + 2;
-          return Math.min(offset, offset);
-        }
-      }
-      return offset;
-    });
-    return dom;
-  }
-}
-
 class CalloutWidget extends BlockWidget {
   toDOM(view: EditorView): HTMLElement {
     const dom = h('div', { class: 'cm-callout-widget markdown-rendered' });
@@ -316,16 +290,6 @@ class CalloutWidget extends BlockWidget {
     }).then(() => view.requestMeasure());
     const firstLen = this.source.split('\n')[0].length;
     this.wire(view, dom, () => firstLen);
-    return dom;
-  }
-}
-
-class PropertiesWidget extends BlockWidget {
-  toDOM(view: EditorView): HTMLElement {
-    const dom = h('div', { class: 'cm-properties-widget' });
-    const props = renderProperties(this.source);
-    dom.appendChild(props);
-    this.wire(view, dom, () => 4);
     return dom;
   }
 }
@@ -690,7 +654,7 @@ function blockDecos(state: EditorState, blocks: BlockCandidate[]): DecorationSet
       }
       continue;
     }
-    const widget = b.kind === 'codeblock' ? new CodeBlockWidget(b.lang!, b.text, path, false) : b.kind === 'math' ? new MathWidget(b.text, true) : b.kind === 'properties' ? new PropertiesWidget(b.text, path) : b.kind === 'table' ? new TableWidget(b.text, path) : new CalloutWidget(b.text, path);
+    const widget = b.kind === 'codeblock' ? new CodeBlockWidget(b.lang!, b.text, path, false) : b.kind === 'math' ? new MathWidget(b.text, true) : b.kind === 'properties' ? new PropertiesEditorWidget(b.text, path) : b.kind === 'table' ? new TableEditorWidget(b.text, path) : new CalloutWidget(b.text, path);
     builder.add(b.from, b.to, Decoration.replace({ widget, block: true }));
     last = b.to;
   }
@@ -703,7 +667,7 @@ const blockField = StateField.define<{ blocks: BlockCandidate[]; deco: Decoratio
     return { blocks, deco: blockDecos(state, blocks) };
   },
   update(value, tr) {
-    const structural = tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) || tr.effects.some((e) => e.is(vaultVersion));
+    const structural = tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) || tr.effects.some((e) => e.is(vaultVersion) || e.is(refreshProperties));
     if (structural) {
       const blocks = findBlocks(tr.state);
       return { blocks, deco: blockDecos(tr.state, blocks) };
