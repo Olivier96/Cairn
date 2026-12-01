@@ -30,6 +30,7 @@ import { registerDailyAndTemplates } from './features/daily';
 const FILE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'avif', 'pdf', 'mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'ogv', 'mov'];
 
 async function boot(): Promise<void> {
+  (window as unknown as { cairn: typeof app }).cairn = app; // handy in devtools
   app.root = document.getElementById('app')!;
   app.commands = new CommandRegistry();
   document.body.classList.add('theme-dark');

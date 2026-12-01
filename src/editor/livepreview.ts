@@ -529,37 +529,36 @@ function safeBuild(view: EditorView): DecorationSet {
 
 // ------------------------------------------------------------------ block widgets
 
-function buildBlocks(state: EditorState): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>();
+interface BlockCandidate {
+  kind: 'properties' | 'table' | 'callout';
+  from: number;
+  to: number;
+  text: string;
+}
+
+/** Find the multi-line blocks that render as widgets. Only redone when the document changes. */
+function findBlocks(state: EditorState): BlockCandidate[] {
   const doc = state.doc;
-  const path = state.facet(notePath);
-  const ranges: { from: number; to: number; deco: Decoration }[] = [];
+  const out: BlockCandidate[] = [];
   syntaxTree(state).iterate({
     enter: (ref) => {
       const n = ref.node;
       if (n.name === 'Frontmatter') {
-        if (!touches(state, n.from, n.to)) {
-          const text = doc.sliceString(n.from, n.to);
-          if (splitFrontmatter(`${text}\n`).yaml != null) ranges.push({ from: n.from, to: doc.lineAt(n.to).to, deco: Decoration.replace({ widget: new PropertiesWidget(text, path), block: true }) });
-        }
+        const text = doc.sliceString(n.from, n.to);
+        if (splitFrontmatter(`${text}\n`).yaml != null) out.push({ kind: 'properties', from: n.from, to: doc.lineAt(n.to).to, text });
         return false;
       }
       if (n.name === 'Table') {
         const from = doc.lineAt(n.from).from;
         const to = doc.lineAt(n.to).to;
-        if (!touches(state, from, to)) ranges.push({ from, to, deco: Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to), path), block: true }) });
+        out.push({ kind: 'table', from, to, text: doc.sliceString(from, to) });
         return false;
       }
       if (n.name === 'Blockquote') {
         const first = doc.lineAt(n.from);
-        if (/^\s*>\s*\[![\w-]+\][+-]?/.test(first.text)) {
-          const from = first.from;
+        if (/^\s*>\s*\[![\w-]+\][+-]?/.test(first.text) && !doc.sliceString(first.from, n.from).trim()) {
           const to = doc.lineAt(n.to).to;
-          const prefix = doc.sliceString(first.from, n.from);
-          // Only callouts that start at the beginning of a line and aren't nested in lists.
-          if (!prefix.trim() && !touches(state, from, to)) {
-            ranges.push({ from, to, deco: Decoration.replace({ widget: new CalloutWidget(doc.sliceString(from, to), path), block: true }) });
-          }
+          out.push({ kind: 'callout', from: first.from, to, text: doc.sliceString(first.from, to) });
         }
         return false;
       }
@@ -567,31 +566,40 @@ function buildBlocks(state: EditorState): DecorationSet {
       return undefined;
     },
   });
-  ranges.sort((a, b) => a.from - b.from);
+  out.sort((a, b) => a.from - b.from);
+  return out;
+}
+
+function blockDecos(state: EditorState, blocks: BlockCandidate[]): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>();
+  const path = state.facet(notePath);
   let last = -1;
-  for (const r of ranges) {
-    if (r.from <= last) continue;
-    builder.add(r.from, r.to, r.deco);
-    last = r.to;
+  for (const b of blocks) {
+    if (b.from <= last || touches(state, b.from, b.to)) continue;
+    const widget = b.kind === 'properties' ? new PropertiesWidget(b.text, path) : b.kind === 'table' ? new TableWidget(b.text, path) : new CalloutWidget(b.text, path);
+    builder.add(b.from, b.to, Decoration.replace({ widget, block: true }));
+    last = b.to;
   }
   return builder.finish();
 }
 
-const blockField = StateField.define<DecorationSet>({
-  create: (state) => buildBlocks(state),
-  update(deco, tr) {
-    if (
-      tr.docChanged ||
-      tr.selection ||
-      syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
-      tr.startState.field(focusField) !== tr.state.field(focusField) ||
-      tr.effects.some((e) => e.is(vaultVersion))
-    ) {
-      return buildBlocks(tr.state);
-    }
-    return deco;
+const blockField = StateField.define<{ blocks: BlockCandidate[]; deco: DecorationSet }>({
+  create: (state) => {
+    const blocks = findBlocks(state);
+    return { blocks, deco: blockDecos(state, blocks) };
   },
-  provide: (f) => EditorView.decorations.from(f),
+  update(value, tr) {
+    const structural = tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) || tr.effects.some((e) => e.is(vaultVersion));
+    if (structural) {
+      const blocks = findBlocks(tr.state);
+      return { blocks, deco: blockDecos(tr.state, blocks) };
+    }
+    if (tr.selection || tr.startState.field(focusField) !== tr.state.field(focusField)) {
+      return { blocks: value.blocks, deco: blockDecos(tr.state, value.blocks) };
+    }
+    return value;
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
 
 // ------------------------------------------------------------------ clicks

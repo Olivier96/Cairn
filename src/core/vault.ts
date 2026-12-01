@@ -473,7 +473,32 @@ export class Vault extends Emitter {
       if (f) f.mtime = Date.now();
     }
 
+    // Canvas cards point at files by path; keep those in step too.
+    const canvasEdits: TFile[] = [];
+    for (const f of [...this.files.values()]) {
+      if (f.ext !== 'canvas') continue;
+      try {
+        const raw = await this.fs.read(f.path);
+        const data = JSON.parse(raw);
+        let changed = false;
+        for (const node of Array.isArray(data?.nodes) ? data.nodes : []) {
+          if (node && typeof node.file === 'string' && movedMap.has(node.file)) {
+            node.file = movedMap.get(node.file);
+            changed = true;
+          }
+        }
+        if (changed) {
+          await this.fs.write(f.path, JSON.stringify(data, null, '\t'));
+          f.mtime = Date.now();
+          canvasEdits.push(f);
+        }
+      } catch {
+        /* not valid JSON: leave it alone */
+      }
+    }
+
     this.resolveAll();
+    for (const f of canvasEdits) this.emit('modify', f, 'rename');
     for (const [from, to] of moved) this.emit('rename', this.files.get(to), from);
     if (isFolder) this.emit('rename-folder', newPath, oldPath);
     for (const src of edits.keys()) {

@@ -1,0 +1,37 @@
+name: Build portable apps
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: win32
+          - os: macos-latest
+            target: darwin
+          - os: ubuntu-latest
+            target: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/package.mjs ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cairn-${{ matrix.target }}
+          path: release/
+      - if: matrix.target == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cairn-single-file-html
+          path: dist/index.html
