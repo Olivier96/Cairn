@@ -1,0 +1,409 @@
+import { EditorView } from '@codemirror/view';
+import { EditorSelection } from '@codemirror/state';
+import { app } from '../app';
+import { debounce } from '../core/events';
+import type { TFile } from '../core/vault';
+import { IMAGE_EXTS } from '../core/vault';
+import { sectionRange, splitFrontmatter } from '../core/parse';
+import { renderMarkdown, attachLinkHandlers, toggleTaskLine } from '../core/render';
+import { createEditor, modeCompartment, pathCompartment } from '../editor/setup';
+import { livePreview, notePath, vaultVersion } from '../editor/livepreview';
+import { h, icon, clear } from '../ui/dom';
+import { showMenu } from '../ui/menu';
+import { Leaf, OpenOptions, View, ViewState } from '../ui/workspace';
+import { extname } from '../fs/types';
+
+type Mode = 'live' | 'source' | 'reading';
+
+let vaultVersionCounter = 0;
+
+export class MarkdownView extends View {
+  readonly type = 'markdown';
+  editor: EditorView | null = null;
+  mode: Mode = 'live';
+  private header: HTMLElement;
+  private breadcrumb: HTMLElement;
+  private modeBtn: HTMLElement;
+  private scroller: HTMLElement;
+  private sourceEl: HTMLElement;
+  private readingEl: HTMLElement;
+  private titleEl: HTMLElement;
+  private editorHost: HTMLElement;
+  private lastSaved = '';
+  private dirty = false;
+  private unsubs: (() => void)[] = [];
+  private save = debounce(() => void this.flush(), 600);
+  private rerenderReading = debounce(() => void this.renderReading(), 250);
+  private refreshLinks = debounce(() => {
+    if (this.editor) this.editor.dispatch({ effects: vaultVersion.of(++vaultVersionCounter) });
+  }, 400);
+
+  constructor(leaf: Leaf) {
+    super(leaf);
+    this.breadcrumb = h('div', { class: 'view-header-title' });
+    this.modeBtn = h('button', { class: 'clickable-icon', onclick: () => this.toggleReading() });
+    this.header = h('div', { class: 'view-header' }, this.breadcrumb,
+      h('div', { class: 'view-actions' }, this.modeBtn,
+        h('button', { class: 'clickable-icon', title: 'More options', onclick: (e: MouseEvent) => this.moreMenu(e) }, icon('Ellipsis', 16))));
+    this.titleEl = h('div', { class: 'inline-title', contenteditable: 'true', spellcheck: false });
+    this.editorHost = h('div', { class: 'editor-host' });
+    this.sourceEl = h('div', { class: 'markdown-source-view' }, this.editorHost);
+    this.readingEl = h('div', { class: 'markdown-reading-view' });
+    this.scroller = h('div', { class: 'view-content markdown-scroller' }, h('div', { class: 'markdown-sizer' }, this.titleEl, this.sourceEl, this.readingEl));
+    this.el.append(this.header, this.scroller);
+    attachLinkHandlers(this.readingEl, () => this.file?.path ?? '');
+
+    this.titleEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void this.commitTitle().then(() => {
+          if (this.mode !== 'reading') {
+            this.editor?.focus();
+            const body = this.bodyStart();
+            this.editor?.dispatch({ selection: { anchor: body } });
+          }
+        });
+      } else if (e.key === 'Escape') {
+        this.titleEl.textContent = this.file?.basename ?? '';
+        this.titleEl.blur();
+      }
+    });
+    this.titleEl.addEventListener('blur', () => void this.commitTitle());
+    this.titleEl.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData('text/plain')?.replace(/\n/g, ' ') ?? '';
+      document.execCommand('insertText', false, text);
+    });
+
+    this.unsubs.push(
+      app.vault.on('modify', (file: TFile, origin: unknown) => {
+        if (origin === this) return;
+        if (file.path === this.file?.path) this.reloadFromVault();
+        else this.refreshLinks();
+      }),
+      app.vault.on('create', () => this.refreshLinks()),
+      app.vault.on('delete', () => this.refreshLinks()),
+      app.on('focus-title', () => {
+        if (app.workspace.activeLeaf === this.leaf) {
+          this.titleEl.focus();
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(this.titleEl);
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+      }),
+      app.on('settings-changed', () => this.applySettings()),
+    );
+    this.applySettings();
+  }
+
+  getTitle(): string {
+    return this.file?.basename ?? 'Untitled';
+  }
+
+  getIcon(): string {
+    return 'FileText';
+  }
+
+  getState(): ViewState {
+    return { type: this.type, file: this.file?.path, state: { mode: this.mode } };
+  }
+
+  canShow(state: ViewState): boolean {
+    return state.type === this.type && state.file === this.file?.path;
+  }
+
+  private applySettings(): void {
+    this.scroller.classList.toggle('is-readable', app.settings.readableLineWidth);
+    this.titleEl.hidden = !app.settings.showInlineTitle;
+  }
+
+  async setState(state: ViewState, opts: OpenOptions = {}): Promise<void> {
+    const path = state.file;
+    const file = path ? app.vault.getFile(path) : null;
+    if (!file) return;
+    const sameFile = this.file?.path === file.path;
+    if (!sameFile) {
+      await this.flush();
+      this.file = file;
+      const text = await app.vault.read(file.path);
+      this.lastSaved = text;
+      this.dirty = false;
+      this.mountEditor(text);
+      const start = this.bodyStart();
+      this.editor?.dispatch({ selection: { anchor: start } });
+      this.updateTitle();
+    }
+    const mode: Mode = opts.mode ?? state.state?.mode ?? (sameFile ? this.mode : app.settings.defaultMode);
+    this.setMode(mode);
+    const subpath = opts.subpath ?? state.state?.subpath;
+    const line = opts.line ?? state.state?.line;
+    if (subpath || line != null) setTimeout(() => this.revealLine(line ?? this.lineForSubpath(subpath!)), 30);
+  }
+
+  private mountEditor(text: string): void {
+    if (this.editor) {
+      this.editor.dispatch({
+        changes: { from: 0, to: this.editor.state.doc.length, insert: text },
+        selection: EditorSelection.cursor(0),
+        effects: pathCompartment.reconfigure(notePath.of(this.file!.path)),
+      });
+      return;
+    }
+    this.editor = createEditor(this.editorHost, {
+      doc: text,
+      path: this.file!.path,
+      live: this.mode !== 'source',
+      onChange: () => {
+        this.dirty = true;
+        this.save();
+        app.emit('editor-change', this);
+      },
+      onPaste: (e, view) => this.handlePaste(e, view),
+      onDrop: (e, view) => this.handleDrop(e, view),
+    });
+  }
+
+  private bodyStart(): number {
+    if (!this.editor) return 0;
+    const fm = splitFrontmatter(this.editor.state.doc.toString());
+    return Math.min(fm.end, this.editor.state.doc.length);
+  }
+
+  setMode(mode: Mode): void {
+    const prev = this.mode;
+    this.mode = mode;
+    const reading = mode === 'reading';
+    this.sourceEl.hidden = reading;
+    this.readingEl.hidden = !reading;
+    this.el.classList.toggle('is-reading', reading);
+    clear(this.modeBtn);
+    this.modeBtn.append(icon(reading ? 'Pencil' : 'BookOpen', 16));
+    this.modeBtn.title = reading ? 'Edit (Ctrl+E)' : 'Reading view (Ctrl+E)';
+    if (this.editor && !reading && (prev === 'source') !== (mode === 'source')) {
+      this.editor.dispatch({ effects: modeCompartment.reconfigure(mode === 'live' ? livePreview() : []) });
+    }
+    if (reading) void this.renderReading();
+    this.leaf.pane.workspace.emit('layout-change');
+    app.emit('mode-change', this);
+  }
+
+  toggleReading(): void {
+    if (this.mode === 'reading') this.setMode(app.settings.defaultMode === 'source' ? 'source' : 'live');
+    else this.setMode('reading');
+    this.focus();
+  }
+
+  toggleSource(): void {
+    this.setMode(this.mode === 'source' ? 'live' : 'source');
+  }
+
+  private async renderReading(): Promise<void> {
+    if (this.mode !== 'reading' || !this.file) return;
+    const text = this.editor?.state.doc.toString() ?? (await app.vault.read(this.file.path));
+    const scroll = this.scroller.scrollTop;
+    const holder = h('div');
+    await renderMarkdown(text, holder, {
+      sourcePath: this.file.path,
+      showProperties: true,
+      onToggleTask: (line, checked) => this.toggleTask(line, checked),
+    });
+    this.readingEl.replaceChildren(...holder.childNodes);
+    this.scroller.scrollTop = scroll;
+  }
+
+  private toggleTask(line: number, checked: boolean): void {
+    if (!this.editor || !this.file) {
+      if (this.file) void toggleTaskLine(this.file.path, line, checked);
+      return;
+    }
+    const l = this.editor.state.doc.line(line + 1);
+    const m = /^(\s*(?:[-*+]|\d+[.)])\s+\[)(.)\]/.exec(l.text);
+    if (!m) return;
+    const at = l.from + m[1].length;
+    this.editor.dispatch({ changes: { from: at, to: at + 1, insert: checked ? 'x' : ' ' } });
+  }
+
+  private lineForSubpath(subpath: string): number {
+    if (!this.file) return 0;
+    const meta = app.vault.meta.get(this.file.path);
+    const text = this.editor?.state.doc.toString() ?? '';
+    const range = meta ? sectionRange(text, meta, subpath) : null;
+    return range ? (subpath.startsWith('#^') ? Math.max(0, range.end - 1) : range.start) : 0;
+  }
+
+  revealLine(line: number): void {
+    if (this.mode === 'reading') {
+      const els = [...this.readingEl.querySelectorAll<HTMLElement>('[data-line]')];
+      const fm = app.vault.meta.get(this.file?.path ?? '')?.fmLines ?? 0;
+      const target = els.find((el) => Number(el.dataset.line) + fm >= line) ?? els[els.length - 1];
+      target?.scrollIntoView({ block: 'center' });
+      target?.classList.add('is-flashing');
+      setTimeout(() => target?.classList.remove('is-flashing'), 1200);
+      return;
+    }
+    if (!this.editor) return;
+    const doc = this.editor.state.doc;
+    const l = doc.line(Math.min(Math.max(1, line + 1), doc.lines));
+    this.editor.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: 'center' }) });
+    this.editor.focus();
+  }
+
+  private reloadFromVault(): void {
+    if (!this.file || !this.editor) return;
+    const text = app.vault.content.get(this.file.path);
+    if (text == null) return;
+    const current = this.editor.state.doc.toString();
+    if (text === current) {
+      this.lastSaved = text;
+      return;
+    }
+    // Keep the cursor roughly where it was.
+    const sel = this.editor.state.selection.main;
+    this.save.cancel();
+    this.dirty = false;
+    this.lastSaved = text;
+    this.editor.dispatch({
+      changes: { from: 0, to: this.editor.state.doc.length, insert: text },
+      selection: EditorSelection.cursor(Math.min(sel.head, text.length)),
+    });
+    this.dirty = false;
+    this.save.cancel();
+    if (this.mode === 'reading') this.rerenderReading();
+  }
+
+  async flush(): Promise<void> {
+    this.save.cancel();
+    if (!this.editor || !this.file || !this.dirty) return;
+    const text = this.editor.state.doc.toString();
+    this.dirty = false;
+    if (text === this.lastSaved) return;
+    this.lastSaved = text;
+    try {
+      await app.vault.write(this.file.path, text, this);
+    } catch (e) {
+      this.dirty = true;
+      console.error('[cairn] save failed', e);
+      app.emit('save-error', this.file.path, e);
+    }
+  }
+
+  private updateTitle(): void {
+    if (!this.file) return;
+    if (document.activeElement !== this.titleEl) this.titleEl.textContent = this.file.basename;
+    clear(this.breadcrumb);
+    const parts = this.file.parent ? this.file.parent.split('/') : [];
+    for (const p of parts) this.breadcrumb.append(h('span', { class: 'crumb' }, p), h('span', { class: 'crumb-sep' }, '/'));
+    this.breadcrumb.append(h('span', { class: 'crumb crumb-current' }, this.file.basename));
+    this.leaf.updateHeader();
+  }
+
+  private async commitTitle(): Promise<void> {
+    if (!this.file) return;
+    const name = (this.titleEl.textContent ?? '').trim();
+    if (!name || name === this.file.basename) {
+      this.titleEl.textContent = this.file.basename;
+      return;
+    }
+    await this.flush();
+    const ok = await app.notes.renameTo(this.file.path, name);
+    if (!ok) this.titleEl.textContent = this.file.basename;
+  }
+
+  onFileRenamed(): void {
+    if (this.editor && this.file) this.editor.dispatch({ effects: pathCompartment.reconfigure(notePath.of(this.file.path)) });
+    this.updateTitle();
+  }
+
+  private handlePaste(e: ClipboardEvent, view: EditorView): boolean {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.length || !this.file) return false;
+    e.preventDefault();
+    void this.insertFiles(files, view, view.state.selection.main.head);
+    return true;
+  }
+
+  private handleDrop(e: DragEvent, view: EditorView): boolean {
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
+    const vaultPath = e.dataTransfer?.getData('text/cairn-file');
+    if (vaultPath) {
+      const f = app.vault.getFile(vaultPath);
+      if (!f || !this.file) return false;
+      e.preventDefault();
+      const link = app.notes.linkTo(f, this.file.path, IMAGE_EXTS.has(f.ext));
+      view.dispatch({ changes: { from: pos, insert: link }, selection: { anchor: pos + link.length } });
+      view.focus();
+      return true;
+    }
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (!files.length || !this.file) return false;
+    e.preventDefault();
+    void this.insertFiles(files, view, pos);
+    return true;
+  }
+
+  private async insertFiles(files: File[], view: EditorView, pos: number): Promise<void> {
+    const links: string[] = [];
+    for (const f of files) {
+      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      const ext = extname(f.name) || (f.type.split('/')[1] ?? 'png');
+      const name = f.name && f.name !== 'image.png' ? f.name : `Pasted image ${stamp}.${ext}`;
+      const saved = await app.notes.saveAttachment(new Uint8Array(await f.arrayBuffer()), name, this.file!.path);
+      links.push(app.notes.linkTo(saved, this.file!.path, true));
+    }
+    const insert = links.join('\n');
+    view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
+  }
+
+  private moreMenu(e: MouseEvent): void {
+    if (!this.file) return;
+    const file = this.file;
+    showMenu(e, [
+      { title: this.mode === 'source' ? 'Live Preview' : 'Source mode', icon: 'Text', onClick: () => this.toggleSource() },
+      { title: this.mode === 'reading' ? 'Edit' : 'Reading view', icon: this.mode === 'reading' ? 'Pencil' : 'BookOpen', onClick: () => this.toggleReading() },
+      'separator',
+      { title: 'Open to the right', icon: 'Columns2', onClick: () => void app.workspace.splitLeaf(this.leaf) },
+      { title: 'Open local graph', icon: 'Waypoints', onClick: () => void app.workspace.openView('graph', { local: file.path }, { newTab: true, reveal: false }) },
+      { title: 'Rename…', icon: 'Pencil', onClick: () => void app.notes.rename(file.path) },
+      { title: 'Move file to…', icon: 'FolderInput', onClick: () => void app.notes.promptMove(file.path) },
+      { title: 'Bookmark', icon: 'Bookmark', onClick: () => app.emit('bookmark', { type: 'file', path: file.path }) },
+      { title: 'Reveal in navigation', icon: 'FolderOpen', onClick: () => app.workspace.revealFile(file.path) },
+      { title: 'Copy path', icon: 'Copy', onClick: () => void navigator.clipboard?.writeText(file.path) },
+      'separator',
+      { title: 'Delete file', icon: 'Trash2', danger: true, onClick: () => void app.notes.delete(file.path) },
+    ]);
+  }
+
+  onShow(): void {
+    if (this.mode === 'reading') this.rerenderReading();
+    requestAnimationFrame(() => this.editor?.requestMeasure());
+  }
+
+  onHide(): void {
+    void this.flush();
+  }
+
+  focus(): void {
+    if (this.mode !== 'reading') {
+      if (this.titleEl.textContent === 'Untitled' && document.activeElement === this.titleEl) return;
+      this.editor?.focus();
+    }
+  }
+
+  onClose(): void {
+    void this.flush();
+    this.unsubs.forEach((u) => u());
+    this.editor?.destroy();
+    this.editor = null;
+  }
+
+  /** Word and character counts for the status bar. */
+  stats(): { words: number; chars: number } {
+    const text = this.editor?.state.doc.toString() ?? '';
+    const sel = this.editor?.state.selection.main;
+    const body = sel && !sel.empty ? text.slice(sel.from, sel.to) : text.slice(splitFrontmatter(text).end);
+    const words = (body.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length;
+    return { words, chars: body.length };
+  }
+}

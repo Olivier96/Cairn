@@ -1,0 +1,53 @@
+{
+  "name": "cairn",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local, offline, plugin-free markdown knowledge base",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:fast": "vite build",
+    "app": "npm run build:fast && electron .",
+    "package:win": "npm run build && node scripts/package.mjs win32",
+    "package:mac": "npm run build && node scripts/package.mjs darwin",
+    "package:linux": "npm run build && node scripts/package.mjs linux"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@types/d3-force": "^3.0.10",
+    "@types/dompurify": "^3.0.5",
+    "@types/markdown-it": "^14.2.0",
+    "electron": "^33.4.11",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/lang-yaml": "^6.1.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/markdown": "^1.8.3",
+    "d3-force": "^3.0.1",
+    "dayjs": "^1.11.23",
+    "dompurify": "^3.5.0",
+    "lucide": "^1.85.0",
+    "markdown-it": "^15.0.3",
+    "markdown-it-footnote": "^4.0.0",
+    "yaml": "^2.9.1"
+  }
+}
