@@ -1,0 +1,36 @@
+/* Search panel extras: replace bar, result headers, query blocks */
+.search-summary.is-error { color: var(--danger); }
+.search-replace { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.search-replace .search-box { margin-bottom: 0; }
+.search-replace-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; }
+.search-replace-option { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
+.search-replace-option input { accent-color: var(--accent); margin: 0; }
+.search-replace-all:disabled { opacity: 0.5; cursor: default; }
+.search-result-title { gap: 4px; }
+.search-result-title .nav-chevron { flex-shrink: 0; }
+.search-result-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-result-folder { color: var(--text-faint); font-weight: 400; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex-shrink: 1; }
+.search-result-title .search-result-count { margin-left: auto; padding-left: 6px; }
+.search-replace-file { margin-left: 6px; padding: 0 6px; font-size: 11px; }
+.search-result-more { cursor: pointer; }
+.search-result-more:hover { color: var(--accent-strong); }
+
+.query-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--bg-secondary);
+  padding: 6px 4px 8px;
+  margin: 0.6em 0;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  white-space: normal;
+}
+.query-header { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px; color: var(--text-muted); border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.query-text { font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.query-count { margin-left: auto; color: var(--text-faint); font-size: 12px; flex-shrink: 0; }
+.query-error { color: var(--danger); padding: 6px 10px; }
+.query-result { margin: 2px 4px; }
+.query-result-title { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: var(--radius-s); cursor: pointer; font-weight: 600; color: var(--text-normal); }
+.query-result-title:hover { background: var(--bg-hover); }
+.query-result .search-result-line { padding-left: 26px; }
+.query-result.is-self .query-result-title { color: var(--text-muted); }

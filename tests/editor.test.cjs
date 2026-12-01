@@ -65,7 +65,7 @@ module.exports = async (t) => {
   await page.keyboard.press('Control+Shift+F');
   await page.fill('.search-input', 'tag:#idea');
   await page.waitForTimeout(500);
-  t.check('tag search finds both notes', /2 results/.test(await page.textContent('.search-summary')));
+  t.check('tag search finds both notes', /^2 files/.test(await page.textContent('.search-summary')));
 
   // New note, list continuation
   await page.keyboard.press('Control+n');
