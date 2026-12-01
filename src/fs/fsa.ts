@@ -67,6 +67,17 @@ export class FsaAdapter implements FsAdapter {
     await w.close();
   }
 
+  async listFolder(path: string): Promise<string[]> {
+    try {
+      const d = await this.dir(path);
+      const out: string[] = [];
+      for await (const [name, handle] of d.entries()) if (handle.kind === 'file') out.push(name);
+      return out.sort();
+    } catch {
+      return [];
+    }
+  }
+
   async mkdir(path: string): Promise<void> {
     await this.dir(path, true);
   }
@@ -129,7 +140,8 @@ export class FsaAdapter implements FsAdapter {
   }
 
   async remove(path: string): Promise<void> {
-    if (path.startsWith('.trash/')) {
+    // Files in .trash and Cairn's own .cairn data are deleted outright; everything else goes to .trash.
+    if (path.startsWith('.trash/') || path.startsWith('.cairn/')) {
       const parent = await this.dir(dirname(path));
       await parent.removeEntry(basename(path), { recursive: true });
       return;

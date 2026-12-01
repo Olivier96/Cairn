@@ -24,7 +24,7 @@ export class Layout {
   constructor(onChange: () => void) {
     this.ribbonTop = h('div', { class: 'ribbon-actions' });
     this.ribbonBottom = h('div', { class: 'ribbon-actions ribbon-bottom' });
-    this.ribbon = h('div', { class: 'ribbon' },
+    this.ribbon = h('div', { class: 'ribbon workspace-ribbon' },
       h('button', { class: 'clickable-icon sidebar-toggle', title: 'Toggle left sidebar', onclick: () => this.left.toggle() }, icon('PanelLeft', 18)),
       this.ribbonTop, this.ribbonBottom);
     this.left = new Sidebar('left', onChange);

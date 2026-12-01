@@ -65,7 +65,7 @@ export class Leaf {
   pinned = false;
 
   constructor(public pane: Pane) {
-    this.tabEl = h('div', { class: 'tab', draggable: true });
+    this.tabEl = h('div', { class: 'tab workspace-tab-header', draggable: true });
     this.tabEl.addEventListener('mousedown', (e) => {
       if (e.button === 1) {
         e.preventDefault();
@@ -132,7 +132,8 @@ export class Leaf {
       this.view.el.remove();
     }
     this.view = view;
-    view.el.classList.add(`view-${view.type}`);
+    view.el.classList.add(`view-${view.type}`, 'workspace-leaf-content');
+    view.el.dataset.type = view.type;
     this.pane.contentEl.appendChild(view.el);
     view.el.hidden = this.pane.activeLeaf !== this;
     if (!view.el.hidden) view.onShow();
@@ -282,7 +283,7 @@ export class Workspace extends Emitter {
 
   constructor() {
     super();
-    this.el = h('div', { class: 'workspace' });
+    this.el = h('div', { class: 'workspace workspace-split mod-root' });
   }
 
   registerView(type: string, factory: ViewFactory, exts: string[] = []): void {

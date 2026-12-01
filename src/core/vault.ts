@@ -114,7 +114,9 @@ export class Vault extends Emitter {
         existing.size = e.size;
         if (existing.ext === 'md') {
           const text = await this.fs.read(e.path);
-          if (text !== this.content.get(e.path)) {
+          const before = this.content.get(e.path);
+          if (text !== before) {
+            if (before != null) this.emit('before-change', e.path, before);
             await this.reindex(e.path, text);
             changed = true;
             this.emit('modify', existing, 'external');
@@ -347,6 +349,8 @@ export class Vault extends Emitter {
   async write(path: string, text: string, origin?: unknown): Promise<void> {
     const prev = this.content.get(path);
     if (prev === text && this.files.has(path)) return;
+    // Lets file recovery keep the version that's about to be replaced.
+    if (prev != null) this.emit('before-change', path, prev);
     await this.fs.write(path, text);
     let file = this.files.get(path);
     const isNew = !file;
@@ -461,6 +465,7 @@ export class Vault extends Emitter {
       const src = movedMap.get(src0) ?? src0;
       let text = this.content.get(src);
       if (text == null) continue;
+      this.emit('before-change', src, text);
       list.sort((a, b) => b.ref.from - a.ref.from);
       for (const { ref, target } of list) {
         const file = this.files.get(target);

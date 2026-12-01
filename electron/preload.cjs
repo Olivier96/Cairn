@@ -14,8 +14,10 @@ contextBridge.exposeInMainWorld('cairnNative', {
   rename: (a, b) => ipcRenderer.invoke('fs:rename', a, b),
   remove: (p) => ipcRenderer.invoke('fs:remove', p),
   exists: (p) => ipcRenderer.invoke('fs:exists', p),
+  listFolder: (p) => ipcRenderer.invoke('fs:listFolder', p),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   networkStatus: () => ipcRenderer.invoke('net:status'),
+  exportPdf: (opts) => ipcRenderer.invoke('pdf:export', opts),
   onChange: (cb) => {
     ipcRenderer.on('fs:changed', () => cb());
   },

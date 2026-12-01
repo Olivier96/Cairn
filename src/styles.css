@@ -16,22 +16,22 @@
   --accent-strong: color-mix(in srgb, var(--accent) 80%, white);
 }
 
-body.theme-dark {
+.theme-dark {
   color-scheme: dark;
-  --bg-primary: #1c1d1f;
-  --bg-secondary: #232427;
-  --bg-tertiary: #2b2d31;
-  --bg-elevated: #2a2c30;
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --bg-active: rgba(255, 255, 255, 0.1);
-  --border: #33353a;
-  --border-strong: #45484f;
+  --background-primary: #1c1d1f;
+  --background-secondary: #232427;
+  --background-secondary-alt: #2b2d31;
+  --background-primary-alt: #2a2c30;
+  --background-modifier-hover: rgba(255, 255, 255, 0.06);
+  --background-modifier-active-hover: rgba(255, 255, 255, 0.1);
+  --background-modifier-border: #33353a;
+  --background-modifier-border-hover: #45484f;
   --text-normal: #dcdddf;
   --text-muted: #a2a5ab;
   --text-faint: #6c7078;
   --text-on-accent: #0c1d1b;
-  --code-bg: #26282c;
-  --highlight-bg: rgba(255, 213, 79, 0.28);
+  --code-background: #26282c;
+  --text-highlight-bg: rgba(255, 213, 79, 0.28);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
   --link-unresolved: color-mix(in srgb, var(--accent) 55%, #888);
   --danger: #ef6b6b;
@@ -45,22 +45,22 @@ body.theme-dark {
   --canvas-dot: #34363b;
 }
 
-body.theme-light {
+.theme-light {
   color-scheme: light;
-  --bg-primary: #ffffff;
-  --bg-secondary: #f5f6f7;
-  --bg-tertiary: #eceef0;
-  --bg-elevated: #ffffff;
-  --bg-hover: rgba(0, 0, 0, 0.05);
-  --bg-active: rgba(0, 0, 0, 0.09);
-  --border: #e2e4e7;
-  --border-strong: #cfd2d7;
+  --background-primary: #ffffff;
+  --background-secondary: #f5f6f7;
+  --background-secondary-alt: #eceef0;
+  --background-primary-alt: #ffffff;
+  --background-modifier-hover: rgba(0, 0, 0, 0.05);
+  --background-modifier-active-hover: rgba(0, 0, 0, 0.09);
+  --background-modifier-border: #e2e4e7;
+  --background-modifier-border-hover: #cfd2d7;
   --text-normal: #222326;
   --text-muted: #5d6168;
   --text-faint: #9a9ea5;
   --text-on-accent: #ffffff;
-  --code-bg: #f3f4f6;
-  --highlight-bg: rgba(255, 213, 79, 0.5);
+  --code-background: #f3f4f6;
+  --text-highlight-bg: rgba(255, 213, 79, 0.5);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --link-unresolved: color-mix(in srgb, var(--accent) 50%, #999);
   --danger: #d64545;
@@ -73,6 +73,22 @@ body.theme-light {
   --graph-unresolved: #b9bcc2;
   --canvas-dot: #dfe1e4;
   --accent-strong: color-mix(in srgb, var(--accent) 85%, black);
+}
+
+/* Cairn's own tokens read Obsidian's variable names, so a CSS snippet that sets
+   e.g. --background-primary for .theme-dark recolours Cairn the same way. */
+body {
+  --bg-primary: var(--background-primary);
+  --bg-secondary: var(--background-secondary);
+  --bg-tertiary: var(--background-secondary-alt);
+  --bg-elevated: var(--background-primary-alt);
+  --bg-hover: var(--background-modifier-hover);
+  --bg-active: var(--background-modifier-active-hover);
+  --border-strong: var(--background-modifier-border-hover);
+  --border: var(--background-modifier-border);
+  --code-bg: var(--code-background);
+  --highlight-bg: var(--text-highlight-bg);
+  --font-text: var(--font-text-theme, var(--cairn-font-text, var(--font-ui)));
 }
 
 /* ============================================================ base */
@@ -737,3 +753,58 @@ input[type=range] { accent-color: var(--accent); }
 .net-check-row.is-bad .net-check-badge { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); }
 .net-check-name { font-weight: 600; }
 .net-check-detail { color: var(--text-muted); flex-basis: 100%; font-size: 12px; }
+
+/* ============================================================ Obsidian compatibility
+   Obsidian CSS snippets use its variable names; Cairn's styles read them (with
+   Cairn's values as defaults) so most snippets apply unchanged. */
+body {
+  --interactive-accent: var(--accent);
+  --interactive-accent-hover: var(--accent-strong);
+  --color-accent: var(--accent);
+  --text-accent: var(--accent-strong);
+  --text-accent-hover: var(--accent);
+  --text-selection: var(--accent-soft);
+  --font-interface: var(--font-ui);
+  --font-monospace: var(--font-mono);
+  --file-line-width: var(--line-width);
+  --link-color: var(--accent-strong);
+  --link-color-hover: var(--accent);
+  --link-external-color: var(--accent-strong);
+  --link-unresolved-color: var(--link-unresolved);
+  --tag-color: var(--accent-strong);
+  --tag-background: var(--accent-softer);
+  --blockquote-border-color: var(--accent);
+  --hr-color: var(--border-strong);
+  --checkbox-color: var(--accent);
+  --checkbox-border-color: var(--text-faint);
+  --list-marker-color: var(--text-muted);
+  --table-border-color: var(--border-strong);
+  --table-header-background: var(--bg-secondary);
+  --background-modifier-error: var(--danger);
+  --background-modifier-success: var(--success);
+  --color-red: #e9575a; --color-orange: #e69a3c; --color-yellow: #e0c341; --color-green: #4cb96e;
+  --color-cyan: #2fbeaf; --color-blue: #4a96dc; --color-purple: #966ee6; --color-pink: #e0609c;
+}
+.is-readable .markdown-sizer { max-width: calc(var(--file-line-width) + 80px); }
+.cm-wikilink, .cm-lp-link, .markdown-rendered a { color: var(--link-color); }
+.cm-wikilink:hover, .cm-lp-link:hover, .markdown-rendered a:hover { color: var(--link-color-hover); }
+.cm-lp-link.is-external, .markdown-rendered a.external-link { color: var(--link-external-color); }
+.cm-wikilink.is-unresolved, .markdown-rendered a.is-unresolved { color: var(--link-unresolved-color); }
+.cm-hashtag, .cm-hashtag-text, .markdown-rendered a.tag { color: var(--tag-color); background: var(--tag-background); }
+.cm-line.cm-blockquote, .markdown-rendered blockquote { border-left-color: var(--blockquote-border-color); }
+.cm-hr-widget hr, .markdown-rendered hr { border-top-color: var(--hr-color); }
+.task-checkbox { border-color: var(--checkbox-border-color); }
+.task-checkbox:checked { background-color: var(--checkbox-color); border-color: var(--checkbox-color); }
+.cm-bullet-dot { background: var(--list-marker-color); }
+.markdown-rendered li::marker { color: var(--list-marker-color); }
+.markdown-rendered th, .markdown-rendered td { border-color: var(--table-border-color); }
+.markdown-rendered th { background: var(--table-header-background); }
+.cm-strong, .markdown-rendered strong { color: var(--bold-color, inherit); font-weight: var(--bold-weight, 700); }
+.cm-em, .markdown-rendered em { color: var(--italic-color, inherit); }
+.inline-title { color: var(--inline-title-color, inherit); font-size: var(--inline-title-size, 2em); }
+.cm-line.cm-h1, .markdown-rendered h1 { color: var(--h1-color, inherit); font-size: var(--h1-size, 1.85em); }
+.cm-line.cm-h2, .markdown-rendered h2 { color: var(--h2-color, inherit); font-size: var(--h2-size, 1.5em); }
+.cm-line.cm-h3, .markdown-rendered h3 { color: var(--h3-color, inherit); font-size: var(--h3-size, 1.25em); }
+.cm-line.cm-h4, .markdown-rendered h4 { color: var(--h4-color, inherit); font-size: var(--h4-size, 1.1em); }
+.cm-line.cm-h5, .markdown-rendered h5 { color: var(--h5-color, inherit); font-size: var(--h5-size, 1em); }
+.cm-line.cm-h6, .markdown-rendered h6 { color: var(--h6-color, var(--text-muted)); font-size: var(--h6-size, 0.95em); }

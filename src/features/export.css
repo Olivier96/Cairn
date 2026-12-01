@@ -1,0 +1,35 @@
+.export-modal { width: min(420px, calc(100vw - 32px)); }
+.export-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; padding: 4px 0; }
+.print-root { display: none; }
+
+@media print {
+  html, body, body.is-printing { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body.is-printing > *:not(.print-root) { display: none !important; }
+  body.is-printing .print-root {
+    display: block !important;
+    color-scheme: light;
+    /* Always print in light colours, whatever the app theme. */
+    --bg-primary: #fff;
+    --bg-secondary: #f5f6f7;
+    --bg-tertiary: #eceef0;
+    --border: #dfe1e4;
+    --border-strong: #cfd2d7;
+    --text-normal: #1d1e21;
+    --text-muted: #55595f;
+    --text-faint: #8a8e95;
+    --code-bg: #f3f4f6;
+    --highlight-bg: rgba(255, 213, 79, 0.5);
+    --accent-strong: color-mix(in srgb, var(--accent) 80%, black);
+    color: var(--text-normal);
+    background: #fff;
+    font-family: var(--font-text);
+    font-size: 11.5pt;
+    line-height: 1.55;
+  }
+  .print-root .print-title { font-size: 2em; margin: 0 0 0.6em; }
+  .print-root a { color: var(--accent-strong); text-decoration: none; }
+  .print-root pre, .print-root blockquote, .print-root table, .print-root .callout, .print-root img, .print-root .math-block, .print-root svg { break-inside: avoid; }
+  .print-root h1, .print-root h2, .print-root h3, .print-root h4 { break-after: avoid; }
+  .print-root .task-checkbox { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-root .callout, .print-root pre, .print-root mark, .print-root th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

@@ -48,6 +48,11 @@ export class MemoryAdapter implements FsAdapter {
     this.put(path, typeof data === 'string' ? this.enc.encode(data) : data);
   }
 
+  async listFolder(path: string): Promise<string[]> {
+    const prefix = path ? `${path}/` : '';
+    return [...this.files.keys()].filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('/')).map((p) => p.slice(prefix.length)).sort();
+  }
+
   async mkdir(path: string): Promise<void> {
     let d = path;
     while (d) {
@@ -82,6 +87,10 @@ export class MemoryAdapter implements FsAdapter {
   }
 
   async remove(path: string): Promise<void> {
+    if (path.startsWith('.trash/') || path.startsWith('.cairn/')) {
+      this.files.delete(path);
+      return;
+    }
     await this.rename(path, joinPath('.trash', trashName(path)));
   }
 }

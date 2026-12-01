@@ -22,6 +22,8 @@ export interface FsAdapter {
   /** Moves to the vault's .trash folder rather than deleting outright. */
   remove(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
+  /** Names of the files directly inside a folder (works for hidden folders like .obsidian/snippets). */
+  listFolder(path: string): Promise<string[]>;
   /** Called when files change outside the app (desktop only). */
   onExternalChange?(cb: () => void): void;
 }

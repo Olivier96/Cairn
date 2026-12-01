@@ -6,7 +6,7 @@ import type { TFile } from '../core/vault';
 import { IMAGE_EXTS } from '../core/vault';
 import { sectionRange, splitFrontmatter } from '../core/parse';
 import { renderMarkdown, attachLinkHandlers, toggleTaskLine } from '../core/render';
-import { createEditor, modeCompartment, pathCompartment } from '../editor/setup';
+import { createEditor, modeCompartment, pathCompartment, vimCompartment, vimExtension } from '../editor/setup';
 import { livePreview, notePath, vaultVersion } from '../editor/livepreview';
 import { h, icon, clear } from '../ui/dom';
 import { showMenu, MenuEntry } from '../ui/menu';
@@ -47,8 +47,8 @@ export class MarkdownView extends View {
         h('button', { class: 'clickable-icon', title: 'More options', onclick: (e: MouseEvent) => this.moreMenu(e) }, icon('Ellipsis', 16))));
     this.titleEl = h('div', { class: 'inline-title', contenteditable: 'true', spellcheck: false });
     this.editorHost = h('div', { class: 'editor-host' });
-    this.sourceEl = h('div', { class: 'markdown-source-view' }, this.editorHost);
-    this.readingEl = h('div', { class: 'markdown-reading-view' });
+    this.sourceEl = h('div', { class: 'markdown-source-view mod-cm6' }, this.editorHost);
+    this.readingEl = h('div', { class: 'markdown-reading-view markdown-preview-view' });
     this.scroller = h('div', { class: 'view-content markdown-scroller' }, h('div', { class: 'markdown-sizer' }, this.titleEl, this.sourceEl, this.readingEl));
     this.el.append(this.header, this.scroller);
     attachLinkHandlers(this.readingEl, () => this.file?.path ?? '');
@@ -95,6 +95,9 @@ export class MarkdownView extends View {
         }
       }),
       app.on('settings-changed', () => this.applySettings()),
+      app.on('vim-write', () => {
+        if (app.workspace.activeLeaf === this.leaf) void this.flush();
+      }),
     );
     this.applySettings();
   }
@@ -118,7 +121,12 @@ export class MarkdownView extends View {
   private applySettings(): void {
     this.scroller.classList.toggle('is-readable', app.settings.readableLineWidth);
     this.titleEl.hidden = !app.settings.showInlineTitle;
+    if (this.editor && this.vimOn !== app.settings.vimMode) {
+      this.vimOn = app.settings.vimMode;
+      this.editor.dispatch({ effects: vimCompartment.reconfigure(vimExtension()) });
+    }
   }
+  private vimOn = false;
 
   async setState(state: ViewState, opts: OpenOptions = {}): Promise<void> {
     const path = state.file;
@@ -152,6 +160,7 @@ export class MarkdownView extends View {
       });
       return;
     }
+    this.vimOn = app.settings.vimMode;
     this.editor = createEditor(this.editorHost, {
       doc: text,
       path: this.file!.path,
@@ -179,6 +188,7 @@ export class MarkdownView extends View {
     this.sourceEl.hidden = reading;
     this.readingEl.hidden = !reading;
     this.el.classList.toggle('is-reading', reading);
+    this.sourceEl.classList.toggle('is-live-preview', mode === 'live');
     clear(this.modeBtn);
     this.modeBtn.append(icon(reading ? 'Pencil' : 'BookOpen', 16));
     this.modeBtn.title = reading ? 'Edit (Ctrl+E)' : 'Reading view (Ctrl+E)';

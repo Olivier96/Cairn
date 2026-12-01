@@ -3,6 +3,7 @@ import { saveSettings, Settings } from '../core/settings';
 import { h } from './dom';
 import { Modal } from './modal';
 import { runNetworkCheck } from './netcheck';
+import { renderSnippetSettings } from '../features/snippets';
 
 type Section = { title: string; build: (el: HTMLElement) => void };
 
@@ -14,8 +15,8 @@ export function applyAppearance(s: Settings): void {
   const root = document.documentElement;
   root.style.setProperty('--accent', s.accent);
   root.style.setProperty('--font-text-size', `${s.fontSize}px`);
-  if (s.editorFont) root.style.setProperty('--font-text', s.editorFont);
-  else root.style.removeProperty('--font-text');
+  if (s.editorFont) root.style.setProperty('--cairn-font-text', s.editorFont);
+  else root.style.removeProperty('--cairn-font-text');
 }
 
 export class SettingsModal extends Modal {
@@ -34,6 +35,7 @@ export class SettingsModal extends Modal {
       { title: 'Daily notes', build: (el) => this.daily(el) },
       { title: 'Templates', build: (el) => this.templates(el) },
       { title: 'Tasks', build: (el) => this.tasks(el) },
+      { title: 'File recovery', build: (el) => this.recovery(el) },
       { title: 'Hotkeys', build: (el) => this.hotkeys(el) },
       { title: 'Privacy', build: (el) => this.privacy(el) },
       { title: 'About', build: (el) => this.about(el) },
@@ -118,6 +120,9 @@ export class SettingsModal extends Modal {
     this.row(el, 'Text font', 'Any font installed on this computer, e.g. "Georgia". Leave empty for the default.', this.text(() => s.editorFont, (v) => (s.editorFont = v), 'Default'));
     this.row(el, 'Readable line length', 'Limit the width of notes so long lines are easier to read.', this.toggle(() => s.readableLineWidth, (v) => (s.readableLineWidth = v)));
     this.row(el, 'Show inline title', 'Show the file name as an editable title at the top of each note.', this.toggle(() => s.showInlineTitle, (v) => (s.showInlineTitle = v)));
+    const snippets = h('div', { class: 'snippet-settings' });
+    el.appendChild(snippets);
+    void renderSnippetSettings(snippets, (name, desc, control) => this.row(snippets, name, desc, control));
   }
 
   private editor(el: HTMLElement): void {
@@ -128,6 +133,7 @@ export class SettingsModal extends Modal {
     } else {
       this.row(el, 'Spellcheck', 'Off by default in the browser: if Chrome\'s "Enhanced spell check" or Edge\'s "Microsoft Editor" is turned on, the browser sends what you type to Google or Microsoft to check it. Only turn this on if those are off. Takes effect for newly opened notes.', this.toggle(() => s.browserSpellcheck, (v) => (s.browserSpellcheck = v)));
     }
+    this.row(el, 'Vim key bindings', 'Use Vim keys in the editor. :w saves, :q closes the tab, jk leaves insert mode.', this.toggle(() => s.vimMode, (v) => (s.vimMode = v)));
     this.row(el, 'Strict line breaks', 'When on, a single line break is ignored in reading view (standard Markdown).', this.toggle(() => s.strictLineBreaks, (v) => (s.strictLineBreaks = v)));
   }
 
@@ -152,6 +158,33 @@ export class SettingsModal extends Modal {
     this.row(el, 'Template folder location', 'Notes in this folder show up in "Insert template".', this.text(() => s.folder, (v) => (s.folder = v), 'e.g. Templates'));
     this.row(el, 'Date format', 'Used for {{date}}.', this.text(() => s.dateFormat, (v) => (s.dateFormat = v || 'YYYY-MM-DD'), 'YYYY-MM-DD'));
     this.row(el, 'Time format', 'Used for {{time}}.', this.text(() => s.timeFormat, (v) => (s.timeFormat = v || 'HH:mm'), 'HH:mm'));
+  }
+
+  private number(get: () => number, set: (v: number) => void, min: number, max: number): HTMLElement {
+    const input = h('input', { type: 'number', class: 'text-input', value: String(get()), min: String(min), max: String(max), style: { width: '90px' } });
+    input.addEventListener('change', () => {
+      const v = Math.min(max, Math.max(min, Number(input.value) || min));
+      input.value = String(v);
+      set(v);
+      this.save();
+    });
+    return input;
+  }
+
+  private recovery(el: HTMLElement): void {
+    const s = app.settings;
+    el.append(h('p', { class: 'setting-desc' }, 'Before a note changes, Cairn keeps the previous version. Versions are stored in the vault\'s .cairn/history folder and never leave this computer.'));
+    this.row(el, 'Snapshot interval (minutes)', 'At most one saved version per note in this time. 0 keeps a version before every save.', this.number(() => s.snapshotInterval, (v) => (s.snapshotInterval = v), 0, 120));
+    this.row(el, 'Keep versions for (days)', 'Older versions are removed the next time that note changes.', this.number(() => s.snapshotRetentionDays, (v) => (s.snapshotRetentionDays = v), 1, 365));
+    this.row(el, 'Browse saved versions', 'Includes notes that have since been deleted.', h('button', { class: 'btn', onclick: () => { this.close(); app.commands.run('file-recovery'); } }, 'Open'));
+    this.row(el, 'Clear all saved versions', '', h('button', { class: 'btn mod-warning', onclick: async () => {
+      const { history } = await import('../features/history');
+      const { confirm, notice } = await import('./modal');
+      if (await confirm('Clear saved versions', 'Delete every saved version of every note? Your notes themselves are not touched.')) {
+        await history.clear();
+        notice('Saved versions cleared');
+      }
+    } }, 'Clear'));
   }
 
   private tasks(el: HTMLElement): void {

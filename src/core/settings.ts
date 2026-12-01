@@ -40,6 +40,12 @@ export interface Settings {
   attachmentFolder: string;
   useMarkdownLinks: boolean;
   confirmDelete: boolean;
+  vimMode: boolean;
+  /** File recovery: minutes between snapshots of a note, and days to keep them. */
+  snapshotInterval: number;
+  snapshotRetentionDays: number;
+  /** CSS snippets that are switched on (file names without .css). */
+  enabledSnippets: string[] | null;
   dailyNotes: { folder: string; format: string; template: string };
   templates: { folder: string; dateFormat: string; timeFormat: string };
   graph: GraphSettings;
@@ -79,6 +85,10 @@ export const DEFAULT_SETTINGS: Settings = {
   attachmentFolder: '/',
   useMarkdownLinks: false,
   confirmDelete: true,
+  vimMode: false,
+  snapshotInterval: 5,
+  snapshotRetentionDays: 7,
+  enabledSnippets: null,
   dailyNotes: { folder: '', format: 'YYYY-MM-DD', template: '' },
   templates: { folder: '', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' },
   graph: { ...DEFAULT_GRAPH },
@@ -111,6 +121,7 @@ export async function loadSettings(vault: Vault): Promise<{ settings: Settings; 
     if (typeof app.readableLineLength === 'boolean') s.readableLineWidth = app.readableLineLength;
     if (typeof app.spellcheck === 'boolean') s.spellcheck = app.spellcheck;
     if (typeof app.promptDelete === 'boolean') s.confirmDelete = app.promptDelete;
+    if (typeof app.vimMode === 'boolean') s.vimMode = app.vimMode;
     if (app.livePreview === false) s.defaultMode = 'source';
     if (app.defaultViewMode === 'preview') s.defaultMode = 'reading';
   }
@@ -123,6 +134,7 @@ export async function loadSettings(vault: Vault): Promise<{ settings: Settings; 
     else if (appearance.theme === 'system') s.theme = 'system';
     if (typeof appearance.accentColor === 'string' && appearance.accentColor) s.accent = appearance.accentColor;
     if (typeof appearance.baseFontSize === 'number') s.fontSize = appearance.baseFontSize;
+    if (Array.isArray(appearance.enabledCssSnippets)) s.enabledSnippets = appearance.enabledCssSnippets.filter((x: unknown) => typeof x === 'string');
   }
 
   const daily = await vault.readJson<Obj>('.obsidian/daily-notes.json');

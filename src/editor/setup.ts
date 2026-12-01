@@ -12,6 +12,7 @@ import { codeLanguages } from './languages';
 import { livePreview, editorCore, notePath } from './livepreview';
 import { linkCompletion, tagCompletion } from './complete';
 import { app } from '../app';
+import { vim, Vim } from '@replit/codemirror-vim';
 
 const markdownStyle = HighlightStyle.define([
   { tag: t.heading1, class: 'cm-header-1' },
@@ -133,9 +134,29 @@ export interface EditorOptions {
 export const modeCompartment = new Compartment();
 export const pathCompartment = new Compartment();
 export const spellCompartment = new Compartment();
+export const vimCompartment = new Compartment();
+
+let vimReady = false;
+/** Vim keybindings (must come before every other keymap). `:w` saves, `:q` closes the tab. */
+export function vimExtension(): Extension {
+  if (!app.settings.vimMode) return [];
+  if (!vimReady) {
+    vimReady = true;
+    Vim.defineEx('write', 'w', () => app.emit('vim-write'));
+    Vim.defineEx('quit', 'q', () => app.workspace.activeLeaf?.close());
+    Vim.defineEx('wq', 'wq', () => {
+      app.emit('vim-write');
+      app.workspace.activeLeaf?.close();
+    });
+    Vim.map('jk', '<Esc>', 'insert');
+  }
+  return vim({ status: true });
+}
 
 export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorView {
   const extensions: Extension[] = [
+    vimCompartment.of(vimExtension()),
+    EditorView.editorAttributes.of({ class: 'cm-s-obsidian' }),
     editorCore(),
     pathCompartment.of(notePath.of(opts.path)),
     modeCompartment.of(opts.live ? livePreview() : []),

@@ -71,6 +71,17 @@ async function main(t) {
   await page.waitForTimeout(1000);
   t.check('daily note created in the configured folder from the template', fs.existsSync(path.join(vault, 'Journal')) && fs.readdirSync(path.join(vault, 'Journal')).length === 1);
 
+  // Export to PDF (stub the save dialog to a temp path)
+  const pdfPath = path.join(tmp, 'Home.pdf');
+  await electronApp.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, pdfPath);
+  await page.evaluate(() => window.cairn.workspace.openFile('Home.md'));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.cairn.commands.run('export-pdf'));
+  await page.locator('.export-modal button', { hasText: 'Export' }).click();
+  for (let i = 0; i < 30 && !fs.existsSync(pdfPath); i++) await page.waitForTimeout(200);
+  const pdf = fs.existsSync(pdfPath) ? fs.readFileSync(pdfPath) : Buffer.alloc(0);
+  t.check('Export to PDF writes a real PDF', pdf.slice(0, 5).toString() === '%PDF-' && pdf.length > 5000, `${pdf.length} bytes`);
+
   // Network lock
   await page.evaluate(async () => {
     await window.cairn.workspace.openFile('Hostile.md');

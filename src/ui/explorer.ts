@@ -106,7 +106,7 @@ export class FileExplorer implements Panel {
         const isCollapsed = this.collapsed.has(folder);
         const row = h('div', { class: 'nav-item nav-folder-title', draggable: true, style: { paddingLeft: `${8 + depth * 16}px` }, dataset: { folder } },
           h('span', { class: `nav-chevron${isCollapsed ? ' is-collapsed' : ''}` }, icon('ChevronDown', 14)),
-          h('span', { class: 'nav-item-name' }, basename(folder)));
+          h('span', { class: 'nav-item-name nav-folder-title-content' }, basename(folder)));
         const wrap = h('div', { class: 'nav-folder' }, row);
         const kids = h('div', { class: 'nav-folder-children' });
         if (!isCollapsed) build(folder, kids, depth + 1);
@@ -126,8 +126,8 @@ export class FileExplorer implements Panel {
       if (this.sort.startsWith('mtime')) files.sort((a, b) => (b.mtime - a.mtime) * (this.sort === 'mtime-new' ? 1 : -1));
       else files.sort((a, b) => cmpName(a.name, b.name));
       for (const file of files) {
-        const row = h('div', { class: 'nav-item nav-file', draggable: true, style: { paddingLeft: `${8 + depth * 16 + 18}px` }, dataset: { path: file.path } },
-          h('span', { class: 'nav-item-name' }, file.ext === 'md' ? file.basename : file.basename),
+        const row = h('div', { class: 'nav-item nav-file nav-file-title', draggable: true, style: { paddingLeft: `${8 + depth * 16 + 18}px` }, dataset: { path: file.path } },
+          h('span', { class: 'nav-item-name nav-file-title-content' }, file.basename),
           file.ext !== 'md' ? h('span', { class: 'nav-file-tag' }, file.ext) : null);
         row.addEventListener('click', (e) => void app.workspace.openFile(file.path, { newTab: isMod(e) }));
         row.addEventListener('auxclick', (e) => {

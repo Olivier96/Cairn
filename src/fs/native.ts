@@ -13,9 +13,11 @@ export interface NativeApi {
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
+  listFolder(path: string): Promise<string[]>;
   onChange(cb: () => void): void;
   openExternal(url: string): Promise<void>;
   onBeforeClose?(cb: () => Promise<void>): void;
+  exportPdf?(opts: { name: string; pageSize: string; landscape: boolean }): Promise<string | null>;
   networkStatus?(): Promise<{ blocked: { url: string; time: number }[]; layers: string[] }>;
   platform: string;
 }
@@ -41,5 +43,6 @@ export class NativeAdapter implements FsAdapter {
   rename(a: string, b: string) { return this.api.rename(a, b); }
   remove(p: string) { return this.api.remove(p); }
   exists(p: string) { return this.api.exists(p); }
+  listFolder(p: string) { return this.api.listFolder(p); }
   onExternalChange(cb: () => void) { this.api.onChange(cb); }
 }

@@ -154,7 +154,7 @@ handle('fs:rename', async (a, b) => {
 });
 handle('fs:remove', async (p) => {
   const full = resolveIn(p);
-  if (p.startsWith('.trash/')) {
+  if (p.startsWith('.trash/') || p.startsWith('.cairn/')) {
     await fsp.rm(full, { recursive: true, force: true });
     return;
   }
@@ -167,6 +167,13 @@ handle('fs:remove', async (p) => {
   await fsp.rename(full, dest);
 });
 handle('fs:exists', async (p) => fs.existsSync(resolveIn(p)));
+handle('fs:listFolder', async (p) => {
+  try {
+    return (await fsp.readdir(resolveIn(p), { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name).sort();
+  } catch {
+    return [];
+  }
+});
 handle('shell:openExternal', async (url) => {
   if (typeof url !== 'string' || !/^(https?|mailto):/i.test(url)) return;
   // Ask in a native dialog the page can't fake or skip.
@@ -180,6 +187,24 @@ handle('shell:openExternal', async (url) => {
     detail: `${url}\n\nCairn itself never connects to the internet. This hands the link to your browser.`,
   });
   if (res.response === 1) await shell.openExternal(url);
+});
+handle('pdf:export', async (opts) => {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const name = String(o.name || 'Note').replace(/[\\/:*?"<>|]/g, '').slice(0, 120) || 'Note';
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Export to PDF',
+    defaultPath: path.join(app.getPath('documents'), `${name}.pdf`),
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  const pdf = await win.webContents.printToPDF({
+    pageSize: ['A4', 'Letter', 'Legal'].includes(o.pageSize) ? o.pageSize : 'A4',
+    landscape: !!o.landscape,
+    printBackground: true,
+    preferCSSPageSize: true,
+  });
+  await fsp.writeFile(res.filePath, pdf);
+  return res.filePath;
 });
 handle('net:status', async () => ({ blocked: blocked.slice(-50), layers: ['dns', 'proxy', 'request-filter', 'csp'] }));
 ipcMain.on('app:ready-to-close', () => {

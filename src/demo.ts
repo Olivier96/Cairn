@@ -8,6 +8,14 @@ export function demoFiles(): Record<string, string> {
     '.obsidian/app.json': JSON.stringify({ attachmentFolderPath: 'Attachments', newFileLocation: 'root', alwaysUpdateLinks: true }, null, 2),
     '.obsidian/daily-notes.json': JSON.stringify({ folder: 'Daily', format: 'YYYY-MM-DD', template: 'Templates/Daily' }, null, 2),
     '.obsidian/templates.json': JSON.stringify({ folder: 'Templates', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' }, null, 2),
+    '.obsidian/snippets/Colorful headings.css': `/* A sample CSS snippet. Switch it on in Settings → Appearance. */
+body {
+  --h1-color: var(--color-cyan);
+  --h2-color: var(--color-orange);
+  --h3-color: var(--color-purple);
+  --bold-color: var(--color-orange);
+}
+`,
     '.obsidian/graph.json': JSON.stringify({ colorGroups: [{ query: 'path:Projects', color: { a: 1, rgb: 14701138 } }, { query: 'tag:#idea', color: { a: 1, rgb: 5431473 } }] }, null, 2),
     'Welcome.md': `---
 tags: [start]

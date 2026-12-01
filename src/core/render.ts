@@ -224,7 +224,7 @@ function createMarkdown(breaks: boolean): MD {
   md.renderer.rules.fence = (tokens: Token[], idx: number) => {
     const t = tokens[idx];
     const lang = (t.info || '').trim().split(/\s+/)[0];
-    if (lang && codeBlockRenderer(lang)) return `<div class="cairn-codeblock-pending" data-lang="${esc(lang)}" data-source="${esc(t.content)}"></div>`;
+    if (lang && codeBlockRenderer(lang)) return `<div class="cairn-codeblock-pending" data-lang="${esc(lang)}" data-source="${esc(encodeURIComponent(t.content))}"></div>`;
     return `<pre class="code-block" data-lang="${esc(lang)}"><code>${highlight(t.content, lang)}</code></pre>`;
   };
 
@@ -410,7 +410,8 @@ async function fillEmbeds(root: HTMLElement, opts: RenderOptions): Promise<void>
     ...embeds.map((el) => fillEmbed(el, el.dataset.src ?? '', opts)),
     ...blocks.map((el) => {
       const lang = el.dataset.lang ?? '';
-      const source = el.dataset.source ?? '';
+      // Encoded so the sanitizer keeps it (it drops attribute values containing "-->").
+      const source = decodeURIComponent(el.dataset.source ?? '');
       el.classList.remove('cairn-codeblock-pending');
       el.removeAttribute('data-source');
       return renderCodeBlock(lang, source, el, { sourcePath: opts.sourcePath, inEditor: false });
@@ -510,7 +511,7 @@ export async function toggleTaskLine(path: string, line: number, checked: boolea
 }
 
 export function renderProperties(fmText: string): HTMLElement {
-  const box = h('div', { class: 'properties' });
+  const box = h('div', { class: 'properties metadata-container' });
   const m = splitFrontmatter(fmText);
   if (m.yaml == null) return box;
   const data = parseYaml(m.yaml);

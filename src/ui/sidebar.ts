@@ -21,7 +21,7 @@ export class Sidebar {
   constructor(public side: 'left' | 'right', private onChange: () => void) {
     this.tabsEl = h('div', { class: 'sidebar-tabs' });
     this.contentEl = h('div', { class: 'sidebar-content' });
-    this.el = h('div', { class: `sidebar sidebar-${side}` }, this.tabsEl, this.contentEl);
+    this.el = h('div', { class: `sidebar sidebar-${side} workspace-split mod-${side}-split` }, this.tabsEl, this.contentEl);
   }
 
   add(panel: Panel): void {
