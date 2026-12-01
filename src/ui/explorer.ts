@@ -185,6 +185,7 @@ export class FileExplorer implements Panel {
     const items: MenuEntry[] = [
       { title: 'New note', icon: 'FilePlus', onClick: () => void app.notes.createNote(folder) },
       { title: 'New canvas', icon: 'LayoutDashboard', onClick: () => void app.notes.createCanvas(folder) },
+      { title: 'New base', icon: 'Rows3', onClick: () => app.commands.run('new-base') },
       { title: 'New folder', icon: 'FolderPlus', onClick: () => void app.notes.createFolder(folder) },
     ];
     if (folder) {

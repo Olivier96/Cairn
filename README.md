@@ -47,6 +47,13 @@ npm run app
 | Navigation | File explorer (drag & drop, context menus, sorting), quick switcher (Ctrl+O), command palette (Ctrl+P), search with `tag:` `path:` `file:` `"phrase"` `-exclude` (Ctrl+Shift+F), tags pane, bookmarks (imports `.obsidian/bookmarks.json`), outline, tabs, split panes, back/forward |
 | Graph | Global graph (Ctrl+G) and local graph, filters, color groups, forces, depth |
 | Canvas | `.canvas` (JSON Canvas) boards with text, note, link and group cards, connections, colors, undo |
+| Bases | `.base` files, ` ```base ` blocks and embeds: filters, formulas, table/cards/list views, sorting, grouping, summaries, editable cells |
+| Diagrams | Mermaid code blocks (flowcharts, sequence diagrams and more), following the app theme |
+| Properties & tables | Typed property editor (dates, checkboxes, tags, lists; reads `.obsidian/types.json`), tables edited in place with row/column tools |
+| Search | `OR`, `-exclude`, `( )`, `"phrases"`, `/regex/`, `tag:` `path:` `file:` `content:` `line:` `block:` `section:` `task:` operators, `[property:value]`; vault-wide find & replace; ` ```query ` blocks |
+| Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |
+| Safety | File recovery: earlier versions of every note (even deleted ones) with diff and restore |
+| Output & look | Export to PDF, CSS snippets (`.obsidian/snippets` works), Vim key bindings |
 | Daily notes & templates | Today / previous / next daily note, template insertion with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` |
 | Tasks | TaskNotes-compatible task notes: list, kanban and agenda views, natural-language quick add, reads `.obsidian/plugins/tasknotes/data.json` |
 

@@ -18,7 +18,11 @@ Cairn is a notes app that edits Markdown files in a folder on this computer. It 
 
 ## How it was verified
 
-- **Bundle scan:** the built app contains exactly one real `fetch()` call: the self-test on the Privacy page, which is expected to fail. There is no `XMLHttpRequest`, `sendBeacon`, `EventSource`, worker or WebRTC use. The only URLs in the bundle are XML namespace identifiers, licence links in comments, and the self-test address.
+- **Bundle scan** (every library included, Mermaid among them):
+  - **Network calls:** the only real `fetch()` and `WebSocket` belong to the self-test on the Privacy page, which is expected to fail. Every other `fetch` match is KaTeX's parser method of that name. There is no `XMLHttpRequest`, `sendBeacon`, `EventSource`, service worker or WebRTC use.
+  - **Mermaid's extras:** its layout library (elkjs) contains `new Worker(url)`, which only runs if a worker URL is configured. Cairn never sets one, and `worker-src 'none'` would block it anyway. Mermaid's icon packs need a loader to be registered, and Cairn registers none.
+  - **lodash** contains `Function("return this")`, a global-object fallback that never runs in a browser.
+  - **URLs:** every URL in the bundle is a namespace identifier, a documentation or licence link, or the self-test address.
 - **Chromium net-log:** a scripted session was recorded with Chromium's own network log (`--log-net-log`) in both the desktop and HTML versions. It opened notes, rendered math, opened the graph, canvas and tasks, and opened a deliberately hostile note full of remote images, iframes, prefetch links, `ping` attributes, CSS `url()` backgrounds and `\href` math. Result: **zero DNS lookups, zero TCP connections, zero web requests.** A control run without Cairn's protections did show DNS, TCP and request events, so the method works.
 - **Direct attempts from the page** (`fetch` by hostname, `fetch` by raw IP, WebSocket, navigating the window to a website) were all refused.
 

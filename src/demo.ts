@@ -29,6 +29,7 @@ Cairn is a **local, offline** notes app that works directly on a folder of Markd
 > - Press **Ctrl+O** to jump to any note, **Ctrl+P** for every command.
 > - Type \`[[\` to link a note, and \`#\` for tags.
 > - Open the [[Graph view]] or the [[Project map.canvas|project canvas]].
+> - See [[Diagrams and databases]] for Mermaid and Bases.
 
 ## Linking
 Links work both ways: this note links to [[Linking your thinking]], and that note will show this one in its **backlinks** panel on the right. Links to notes that don't exist yet, like [[Someday list]], are created when you click them.
@@ -78,6 +79,49 @@ A note can live in **one** folder but link to **many** others. Folders are for s
 > Click the title to expand it.
 
 Related: #idea #pkm
+`,
+    'Diagrams and databases.md': `# Diagrams and databases
+
+Mermaid diagrams are drawn from code blocks:
+
+\`\`\`mermaid
+flowchart LR
+  Idea --> Draft --> Review
+  Review -->|changes| Draft
+  Review --> Published
+\`\`\`
+
+A **base** turns notes into a table. This one lists every task note:
+
+\`\`\`base
+filters:
+  and:
+    - file.hasTag("task")
+views:
+  - type: table
+    name: Tasks
+    order: [file.name, status, priority, due]
+    sort:
+      - property: due
+        direction: ASC
+\`\`\`
+
+Bases can also live in their own file: [[Projects.base]]. Back to [[Welcome]].
+`,
+    'Projects.base': `filters:
+  and:
+    - file.inFolder("Projects")
+formulas:
+  days_left: 'if(due, (date(due) - today()) / 86400000, "")'
+properties:
+  formula.days_left:
+    displayName: Days left
+views:
+  - type: table
+    name: All projects
+    order: [file.name, status, due, formula.days_left]
+  - type: cards
+    name: Cards
 `,
     'Ideas/Graph view.md': `# Graph view
 
