@@ -29,6 +29,7 @@ import { registerDailyAndTemplates } from './features/daily';
 import { registerBases } from './features/bases';
 import { registerMermaid } from './features/mermaid';
 import { registerComposer } from './features/composer';
+import { registerEditorExtras } from './features/editor-extras';
 
 const FILE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'avif', 'pdf', 'mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'ogv', 'mov'];
 
@@ -161,6 +162,7 @@ async function openVault(fs: FsAdapter): Promise<void> {
   registerBases();
   registerMermaid();
   registerComposer();
+  registerEditorExtras();
 
   app.layout.addRibbon({ id: 'switcher', icon: 'Search', title: 'Open quick switcher (Ctrl+O)', run: () => app.commands.run('switcher') });
   app.layout.addRibbon({ id: 'palette', icon: 'Command', title: 'Open command palette (Ctrl+P)', run: () => app.commands.run('command-palette') });

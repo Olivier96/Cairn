@@ -45,6 +45,7 @@
     "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
+    "@replit/codemirror-vim": "^6.4.0",
     "d3-force": "^3.0.1",
     "dayjs": "^1.11.23",
     "dompurify": "^3.5.0",
@@ -52,6 +53,7 @@
     "lucide": "^1.85.0",
     "markdown-it": "^15.0.3",
     "markdown-it-footnote": "^4.0.0",
+    "mermaid": "^12.4.1",
     "yaml": "^2.9.1"
   }
 }
