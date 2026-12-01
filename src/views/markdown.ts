@@ -9,7 +9,7 @@ import { renderMarkdown, attachLinkHandlers, toggleTaskLine } from '../core/rend
 import { createEditor, modeCompartment, pathCompartment } from '../editor/setup';
 import { livePreview, notePath, vaultVersion } from '../editor/livepreview';
 import { h, icon, clear } from '../ui/dom';
-import { showMenu } from '../ui/menu';
+import { showMenu, MenuEntry } from '../ui/menu';
 import { Leaf, OpenOptions, View, ViewState } from '../ui/workspace';
 import { extname } from '../fs/types';
 
@@ -52,6 +52,7 @@ export class MarkdownView extends View {
     this.scroller = h('div', { class: 'view-content markdown-scroller' }, h('div', { class: 'markdown-sizer' }, this.titleEl, this.sourceEl, this.readingEl));
     this.el.append(this.header, this.scroller);
     attachLinkHandlers(this.readingEl, () => this.file?.path ?? '');
+    this.editorHost.addEventListener('contextmenu', (e) => this.editorMenu(e));
 
     this.titleEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -356,6 +357,45 @@ export class MarkdownView extends View {
     view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
   }
 
+  /** Right-click menu in the editor. Features add items via app.on('editor-menu', (entries, view) => …). */
+  private editorMenu(e: MouseEvent): void {
+    const ed = this.editor;
+    if (!ed || !this.file) return;
+    const pos = ed.posAtCoords({ x: e.clientX, y: e.clientY });
+    const sel = ed.state.selection.main;
+    if (pos != null && (sel.empty || pos < sel.from || pos > sel.to)) ed.dispatch({ selection: { anchor: pos } });
+    const run = (key: string) => () => {
+      ed.focus();
+      const binding = { 'bold': '**', 'italic': '*', 'strike': '~~', 'highlight': '==', 'code': '`', 'math': '$', 'comment': '%%' }[key]!;
+      const r = ed.state.selection.main;
+      const text = ed.state.sliceDoc(r.from, r.to);
+      ed.dispatch({ changes: { from: r.from, to: r.to, insert: binding + text + binding }, selection: { anchor: r.from + binding.length, head: r.to + binding.length } });
+    };
+    const hasSel = !ed.state.selection.main.empty;
+    const entries: MenuEntry[] = [
+      { title: 'Cut', icon: 'Copy', disabled: !hasSel, onClick: () => { ed.focus(); document.execCommand('cut'); } },
+      { title: 'Copy', icon: 'Copy', disabled: !hasSel, onClick: () => { ed.focus(); document.execCommand('copy'); } },
+      'separator',
+      {
+        title: 'Format',
+        icon: 'Type',
+        submenu: [
+          { title: 'Bold', onClick: run('bold') },
+          { title: 'Italic', onClick: run('italic') },
+          { title: 'Strikethrough', onClick: run('strike') },
+          { title: 'Highlight', onClick: run('highlight') },
+          { title: 'Code', onClick: run('code') },
+          { title: 'Math', onClick: run('math') },
+          { title: 'Comment', onClick: run('comment') },
+        ],
+      },
+      { title: 'Insert link', icon: 'Link', onClick: () => { ed.focus(); const r = ed.state.selection.main; const t = ed.state.sliceDoc(r.from, r.to); ed.dispatch({ changes: { from: r.from, to: r.to, insert: `[[${t}]]` }, selection: { anchor: r.from + 2, head: r.from + 2 + t.length } }); } },
+      { title: 'Toggle checkbox', icon: 'SquareCheck', onClick: () => { const l = ed.state.doc.lineAt(ed.state.selection.main.head); const m = /^(\s*(?:[-*+]|\d+[.)])\s+\[)(.)\]/.exec(l.text); if (m) ed.dispatch({ changes: { from: l.from + m[1].length, to: l.from + m[1].length + 1, insert: m[2] === ' ' ? 'x' : ' ' } }); else { const ind = /^\s*/.exec(l.text)![0]; ed.dispatch({ changes: { from: l.from + ind.length, insert: '- [ ] ' } }); } } },
+    ];
+    app.emit('editor-menu', entries, this);
+    showMenu(e, entries);
+  }
+
   private moreMenu(e: MouseEvent): void {
     if (!this.file) return;
     const file = this.file;
@@ -367,6 +407,7 @@ export class MarkdownView extends View {
       { title: 'Open local graph', icon: 'Waypoints', onClick: () => void app.workspace.openView('graph', { local: file.path }, { newTab: true, reveal: false }) },
       { title: 'Rename…', icon: 'Pencil', onClick: () => void app.notes.rename(file.path) },
       { title: 'Move file to…', icon: 'FolderInput', onClick: () => void app.notes.promptMove(file.path) },
+      ...this.extraFileMenu(),
       { title: 'Bookmark', icon: 'Bookmark', onClick: () => app.emit('bookmark', { type: 'file', path: file.path }) },
       { title: 'Reveal in navigation', icon: 'FolderOpen', onClick: () => app.workspace.revealFile(file.path) },
       { title: 'Copy path', icon: 'Copy', onClick: () => void navigator.clipboard?.writeText(file.path) },
@@ -396,6 +437,13 @@ export class MarkdownView extends View {
     this.unsubs.forEach((u) => u());
     this.editor?.destroy();
     this.editor = null;
+  }
+
+  /** Items other features add to the note's "more options" menu (app.on('file-menu', (entries, view) => …)). */
+  private extraFileMenu(): MenuEntry[] {
+    const entries: MenuEntry[] = [];
+    app.emit('file-menu', entries, this);
+    return entries;
   }
 
   /** Word and character counts for the status bar. */

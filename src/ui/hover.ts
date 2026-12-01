@@ -25,6 +25,17 @@ export function installHoverPreviews(): void {
     hideTimer = null;
   };
 
+  // Pressing Ctrl/Cmd while already resting on a link also shows its preview.
+  let mouse: { x: number; y: number } | null = null;
+  document.addEventListener('mousemove', (e) => (mouse = { x: e.clientX, y: e.clientY }), { passive: true });
+  window.addEventListener('keydown', (e) => {
+    if ((e.key !== 'Control' && e.key !== 'Meta') || e.repeat || !mouse) return;
+    const link = document.elementFromPoint(mouse.x, mouse.y)?.closest<HTMLElement>('.cm-wikilink, a.internal-link');
+    if (!link) return;
+    const view = app.workspace.activeLeaf?.view;
+    app.emit('hover-link', { linktext: link.dataset.href ?? '', sourcePath: view?.file?.path ?? '', target: link });
+  });
+
   app.on('hover-link', ({ linktext, sourcePath, target }: { linktext: string; sourcePath: string; target: HTMLElement }) => {
     if (target === anchor) {
       cancelHide();

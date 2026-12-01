@@ -73,8 +73,12 @@ npm run app
 ## Development
 
 ```bash
-npm run dev      # Vite dev server
-npm run build    # type-check and build dist/index.html
+npm run dev           # Vite dev server
+npm run build         # type-check and build dist/index.html
+npm test              # end-to-end tests in Chromium (editor, views, network lock)
+npm run test:desktop  # also tests the Electron app against a real folder
 ```
+
+The tests use Playwright: `npm i -D playwright && npx playwright install chromium`. Screenshots go to your temp folder (`cairn-shots`), or set `CAIRN_SHOTS`. On Linux without a display, the desktop test runs under `xvfb-run`.
 
 Source layout: `src/core` (vault index, parser, renderer, settings), `src/editor` (CodeMirror 6 Live Preview), `src/ui` (workspace, sidebars, modals), `src/views` (markdown, graph, canvas), `src/features` (notes, daily notes, templates, tasks), `electron/` (desktop shell).

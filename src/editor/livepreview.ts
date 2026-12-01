@@ -7,6 +7,7 @@ import { parseLinkText, splitFrontmatter, isExternalUrl } from '../core/parse';
 import { calloutIcon, calloutKind, fillEmbed, renderMarkdown, renderProperties, attachLinkHandlers } from '../core/render';
 import { h, icon } from '../ui/dom';
 import { mathElement } from '../core/math';
+import { codeBlockRenderer, renderCodeBlock } from '../core/extensions';
 
 /** The path of the note being edited (used to resolve links). */
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? '' });
@@ -207,6 +208,39 @@ class MathPreviewWidget extends WidgetType {
   }
 }
 
+/** A fenced code block rendered by a registered renderer (mermaid, base, query…). */
+class CodeBlockWidget extends WidgetType {
+  constructor(readonly lang: string, readonly source: string, readonly sourcePath: string, readonly preview: boolean) {
+    super();
+  }
+  eq(o: CodeBlockWidget): boolean {
+    return o.lang === this.lang && o.source === this.source && o.sourcePath === this.sourcePath && o.preview === this.preview;
+  }
+  get estimatedHeight(): number {
+    return 120;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const el = h('div', { class: `cm-codeblock-widget${this.preview ? ' is-preview' : ''}` });
+    void renderCodeBlock(this.lang, this.source, el, { sourcePath: this.sourcePath, inEditor: true }).then(() => view.requestMeasure());
+    if (!this.preview) {
+      const edit = h('button', { class: 'cm-embed-edit clickable-icon', title: 'Edit source' }, icon('Pencil', 13));
+      edit.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const pos = view.posAtDOM(el);
+        view.focus();
+        view.dispatch({ selection: { anchor: Math.min(view.state.doc.lineAt(pos).to, view.state.doc.length) } });
+      });
+      el.appendChild(edit);
+      attachLinkHandlers(el, () => this.sourcePath);
+    }
+    return el;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** Base for multi-line blocks rendered when the cursor is elsewhere. */
 abstract class BlockWidget extends WidgetType {
   constructor(readonly source: string, readonly sourcePath: string) {
@@ -355,7 +389,7 @@ function buildInline(view: EditorView): DecorationSet {
           case 'ATXHeading5':
           case 'ATXHeading6': {
             const level = name.slice(-1);
-            addLineClass(node.from, `cm-heading cm-h${level}`);
+            addLineClass(node.from, `cm-heading cm-h${level} HyperMD-header HyperMD-header-${level}`);
             const mark = child(node, 'HeaderMark');
             if (mark && !lineTouched(state, node.from)) {
               const end = doc.sliceString(mark.to, mark.to + 1) === ' ' ? mark.to + 1 : mark.to;
@@ -371,7 +405,7 @@ function buildInline(view: EditorView): DecorationSet {
           }
           case 'SetextHeading1':
           case 'SetextHeading2':
-            addLineClass(node.from, `cm-heading cm-h${name.slice(-1)}`);
+            addLineClass(node.from, `cm-heading cm-h${name.slice(-1)} HyperMD-header HyperMD-header-${name.slice(-1)}`);
             break;
           case 'Emphasis':
           case 'StrongEmphasis':
@@ -475,7 +509,7 @@ function buildInline(view: EditorView): DecorationSet {
           case 'Blockquote': {
             for (let pos = node.from; pos <= node.to; ) {
               const line = doc.lineAt(pos);
-              addLineClass(line.from, 'cm-blockquote');
+              addLineClass(line.from, 'cm-blockquote HyperMD-quote');
               pos = line.to + 1;
             }
             break;
@@ -498,7 +532,7 @@ function buildInline(view: EditorView): DecorationSet {
               }
               if (marker) {
                 const ch = doc.sliceString(marker.from + 1, marker.from + 2);
-                addLineClass(node.from, ch !== ' ' ? 'cm-task-line is-checked' : 'cm-task-line');
+                addLineClass(node.from, ch !== ' ' ? 'cm-task-line is-checked HyperMD-task-line' : 'cm-task-line HyperMD-task-line');
               }
               break;
             }
@@ -515,9 +549,9 @@ function buildInline(view: EditorView): DecorationSet {
             const active = touches(state, node.from, node.to);
             for (let n = startLine.number; n <= endLine.number; n++) {
               const l = doc.line(n);
-              const cls = ['cm-codeblock'];
-              if (n === startLine.number) cls.push('cm-codeblock-begin');
-              if (n === endLine.number) cls.push('cm-codeblock-end');
+              const cls = ['cm-codeblock', 'HyperMD-codeblock'];
+              if (n === startLine.number) cls.push('cm-codeblock-begin', 'HyperMD-codeblock-begin');
+              if (n === endLine.number) cls.push('cm-codeblock-end', 'HyperMD-codeblock-end');
               addLineClass(l.from, cls.join(' '));
             }
             const info = child(node, 'CodeInfo');
@@ -582,7 +616,8 @@ function safeBuild(view: EditorView): DecorationSet {
 // ------------------------------------------------------------------ block widgets
 
 interface BlockCandidate {
-  kind: 'properties' | 'table' | 'callout' | 'math';
+  kind: 'properties' | 'table' | 'callout' | 'math' | 'codeblock';
+  lang?: string;
   from: number;
   to: number;
   text: string;
@@ -622,7 +657,16 @@ function findBlocks(state: EditorState): BlockCandidate[] {
         }
         return false;
       }
-      if (n.name === 'Paragraph' || n.name === 'FencedCode' || n.name.startsWith('ATXHeading')) return false;
+      if (n.name === 'FencedCode') {
+        const info = n.getChild('CodeInfo');
+        const lang = info ? doc.sliceString(info.from, info.to).trim().split(/\s+/)[0] : '';
+        if (lang && codeBlockRenderer(lang)) {
+          const code = n.getChild('CodeText');
+          out.push({ kind: 'codeblock', lang, from: doc.lineAt(n.from).from, to: doc.lineAt(n.to).to, text: code ? doc.sliceString(code.from, code.to) : '' });
+        }
+        return false;
+      }
+      if (n.name === 'Paragraph' || n.name.startsWith('ATXHeading')) return false;
       return undefined;
     },
   });
@@ -640,10 +684,13 @@ function blockDecos(state: EditorState, blocks: BlockCandidate[]): DecorationSet
       if (b.kind === 'math' && b.text.trim()) {
         builder.add(b.to, b.to, Decoration.widget({ widget: new MathPreviewWidget(b.text), block: true, side: 1 }));
         last = b.to;
+      } else if (b.kind === 'codeblock' && b.text.trim()) {
+        builder.add(b.to, b.to, Decoration.widget({ widget: new CodeBlockWidget(b.lang!, b.text, path, true), block: true, side: 1 }));
+        last = b.to;
       }
       continue;
     }
-    const widget = b.kind === 'math' ? new MathWidget(b.text, true) : b.kind === 'properties' ? new PropertiesWidget(b.text, path) : b.kind === 'table' ? new TableWidget(b.text, path) : new CalloutWidget(b.text, path);
+    const widget = b.kind === 'codeblock' ? new CodeBlockWidget(b.lang!, b.text, path, false) : b.kind === 'math' ? new MathWidget(b.text, true) : b.kind === 'properties' ? new PropertiesWidget(b.text, path) : b.kind === 'table' ? new TableWidget(b.text, path) : new CalloutWidget(b.text, path);
     builder.add(b.from, b.to, Decoration.replace({ widget, block: true }));
     last = b.to;
   }

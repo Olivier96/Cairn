@@ -26,6 +26,9 @@ import { registerGraph } from './views/graph';
 import { registerCanvas } from './views/canvas';
 import { registerTasks } from './features/tasks';
 import { registerDailyAndTemplates } from './features/daily';
+import { registerBases } from './features/bases';
+import { registerMermaid } from './features/mermaid';
+import { registerComposer } from './features/composer';
 
 const FILE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'avif', 'pdf', 'mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'ogv', 'mov'];
 
@@ -155,6 +158,9 @@ async function openVault(fs: FsAdapter): Promise<void> {
   registerCanvas();
   registerDailyAndTemplates();
   registerTasks();
+  registerBases();
+  registerMermaid();
+  registerComposer();
 
   app.layout.addRibbon({ id: 'switcher', icon: 'Search', title: 'Open quick switcher (Ctrl+O)', run: () => app.commands.run('switcher') });
   app.layout.addRibbon({ id: 'palette', icon: 'Command', title: 'Open command palette (Ctrl+P)', run: () => app.commands.run('command-palette') });

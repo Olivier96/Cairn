@@ -8,6 +8,7 @@ import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS } from './vault';
 import { languageFor } from '../editor/languages';
 import { h, icon } from '../ui/dom';
 import { inlineMathEnd, renderMathIn } from './math';
+import { codeBlockRenderer, embedRenderer, renderCodeBlock } from './extensions';
 
 export interface RenderOptions {
   sourcePath: string;
@@ -223,6 +224,7 @@ function createMarkdown(breaks: boolean): MD {
   md.renderer.rules.fence = (tokens: Token[], idx: number) => {
     const t = tokens[idx];
     const lang = (t.info || '').trim().split(/\s+/)[0];
+    if (lang && codeBlockRenderer(lang)) return `<div class="cairn-codeblock-pending" data-lang="${esc(lang)}" data-source="${esc(t.content)}"></div>`;
     return `<pre class="code-block" data-lang="${esc(lang)}"><code>${highlight(t.content, lang)}</code></pre>`;
   };
 
@@ -403,7 +405,17 @@ function postProcess(root: HTMLElement, opts: RenderOptions & { lineOffset: numb
 
 async function fillEmbeds(root: HTMLElement, opts: RenderOptions): Promise<void> {
   const embeds = [...root.querySelectorAll<HTMLElement>('span.internal-embed')];
-  await Promise.all(embeds.map((el) => fillEmbed(el, el.dataset.src ?? '', opts)));
+  const blocks = [...root.querySelectorAll<HTMLElement>('.cairn-codeblock-pending')];
+  await Promise.all([
+    ...embeds.map((el) => fillEmbed(el, el.dataset.src ?? '', opts)),
+    ...blocks.map((el) => {
+      const lang = el.dataset.lang ?? '';
+      const source = el.dataset.source ?? '';
+      el.classList.remove('cairn-codeblock-pending');
+      el.removeAttribute('data-source');
+      return renderCodeBlock(lang, source, el, { sourcePath: opts.sourcePath, inEditor: false });
+    }),
+  ]);
 }
 
 export async function fillEmbed(el: HTMLElement, src: string, opts: RenderOptions): Promise<void> {
@@ -442,6 +454,12 @@ export async function fillEmbed(el: HTMLElement, src: string, opts: RenderOption
     frame.className = 'pdf-embed';
     frame.src = url ?? '';
     el.replaceChildren(frame);
+    return;
+  }
+  const custom = embedRenderer(file.ext);
+  if (custom) {
+    el.classList.add(`${file.ext}-embed`);
+    await custom(file, el, { ...opts, subpath, display });
     return;
   }
   if (file.ext === 'md') {

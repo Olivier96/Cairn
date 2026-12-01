@@ -12,7 +12,9 @@
     "app": "npm run build:fast && electron .",
     "package:win": "npm run build && node scripts/package.mjs win32",
     "package:mac": "npm run build && node scripts/package.mjs darwin",
-    "package:linux": "npm run build && node scripts/package.mjs linux"
+    "package:linux": "npm run build && node scripts/package.mjs linux",
+    "test": "npm run build:fast && node tests/run.cjs",
+    "test:desktop": "npm run build:fast && node tests/run.cjs desktop"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",
