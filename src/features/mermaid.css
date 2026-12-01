@@ -1,0 +1,15 @@
+.mermaid-block { display: block; text-align: center; overflow-x: auto; margin: 0.8em 0; padding: 4px 0; }
+.mermaid-block svg { max-width: 100%; height: auto; }
+.mermaid-error {
+  text-align: left;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-radius: var(--radius-m);
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.mermaid-error-title { font-weight: 600; color: var(--danger); margin-bottom: 4px; }
+.mermaid-error pre { margin: 4px 0; white-space: pre-wrap; font-family: var(--font-mono); font-size: 12px; }
+.mermaid-error-message { color: var(--text-muted); }
+.mermaid-error-source { color: var(--text-faint); max-height: 160px; overflow: auto; }
+.cm-codeblock-widget .mermaid-block { margin: 0.2em 0; }
