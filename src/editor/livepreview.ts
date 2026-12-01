@@ -6,6 +6,7 @@ import { app } from '../app';
 import { parseLinkText, splitFrontmatter, isExternalUrl } from '../core/parse';
 import { calloutIcon, calloutKind, fillEmbed, renderMarkdown, renderProperties, attachLinkHandlers } from '../core/render';
 import { h, icon } from '../ui/dom';
+import { mathElement } from '../core/math';
 
 /** The path of the note being edited (used to resolve links). */
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? '' });
@@ -159,6 +160,47 @@ class EmbedWidget extends WidgetType {
     void fillEmbed(el, this.src, { sourcePath: this.sourcePath }).then(() => view.requestMeasure());
     attachLinkHandlers(wrap, () => this.sourcePath);
     return wrap;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class MathWidget extends WidgetType {
+  constructor(readonly tex: string, readonly display: boolean) {
+    super();
+  }
+  eq(o: MathWidget): boolean {
+    return o.tex === this.tex && o.display === this.display;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const el = mathElement(this.tex, this.display);
+    el.classList.add(this.display ? 'cm-math-block' : 'cm-math-inline');
+    el.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const pos = view.posAtDOM(el);
+      view.focus();
+      view.dispatch({ selection: { anchor: Math.min(pos + (this.display ? 2 : 1), view.state.doc.length) } });
+    });
+    return el;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** Rendered preview shown under a math block while you edit it. */
+class MathPreviewWidget extends WidgetType {
+  constructor(readonly tex: string) {
+    super();
+  }
+  eq(o: MathPreviewWidget): boolean {
+    return o.tex === this.tex;
+  }
+  toDOM(): HTMLElement {
+    const el = mathElement(this.tex, true);
+    el.classList.add('cm-math-preview');
+    return el;
   }
   ignoreEvent(): boolean {
     return true;
@@ -417,6 +459,16 @@ function buildInline(view: EditorView): DecorationSet {
             decos.push(Decoration.replace({ widget: new EmbedWidget(inner, path, version) }).range(node.from, node.to));
             return false;
           }
+          case 'InlineMath': {
+            if (touches(state, node.from, node.to)) break;
+            const raw = doc.sliceString(node.from, node.to);
+            const display = raw.startsWith('$$');
+            const tex = display ? raw.slice(2, -2) : raw.slice(1, -1);
+            decos.push(Decoration.replace({ widget: new MathWidget(tex, display) }).range(node.from, node.to));
+            return false;
+          }
+          case 'BlockMath':
+            return false;
           case 'HashTag':
             decos.push(Decoration.mark({ class: 'cm-hashtag', attributes: { 'data-tag': doc.sliceString(node.from, node.to) } }).range(node.from, node.to));
             break;
@@ -530,7 +582,7 @@ function safeBuild(view: EditorView): DecorationSet {
 // ------------------------------------------------------------------ block widgets
 
 interface BlockCandidate {
-  kind: 'properties' | 'table' | 'callout';
+  kind: 'properties' | 'table' | 'callout' | 'math';
   from: number;
   to: number;
   text: string;
@@ -546,6 +598,14 @@ function findBlocks(state: EditorState): BlockCandidate[] {
       if (n.name === 'Frontmatter') {
         const text = doc.sliceString(n.from, n.to);
         if (splitFrontmatter(`${text}\n`).yaml != null) out.push({ kind: 'properties', from: n.from, to: doc.lineAt(n.to).to, text });
+        return false;
+      }
+      if (n.name === 'BlockMath') {
+        const from = doc.lineAt(n.from).from;
+        const to = doc.lineAt(n.to).to;
+        const raw = doc.sliceString(n.from, n.to).trim();
+        const tex = raw.slice(2, raw.endsWith('$$') && raw.length >= 4 ? -2 : undefined);
+        out.push({ kind: 'math', from, to, text: tex });
         return false;
       }
       if (n.name === 'Table') {
@@ -575,8 +635,15 @@ function blockDecos(state: EditorState, blocks: BlockCandidate[]): DecorationSet
   const path = state.facet(notePath);
   let last = -1;
   for (const b of blocks) {
-    if (b.from <= last || touches(state, b.from, b.to)) continue;
-    const widget = b.kind === 'properties' ? new PropertiesWidget(b.text, path) : b.kind === 'table' ? new TableWidget(b.text, path) : new CalloutWidget(b.text, path);
+    if (b.from <= last) continue;
+    if (touches(state, b.from, b.to)) {
+      if (b.kind === 'math' && b.text.trim()) {
+        builder.add(b.to, b.to, Decoration.widget({ widget: new MathPreviewWidget(b.text), block: true, side: 1 }));
+        last = b.to;
+      }
+      continue;
+    }
+    const widget = b.kind === 'math' ? new MathWidget(b.text, true) : b.kind === 'properties' ? new PropertiesWidget(b.text, path) : b.kind === 'table' ? new TableWidget(b.text, path) : new CalloutWidget(b.text, path);
     builder.add(b.from, b.to, Decoration.replace({ widget, block: true }));
     last = b.to;
   }

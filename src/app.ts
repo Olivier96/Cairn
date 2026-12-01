@@ -19,10 +19,20 @@ export class App extends Emitter {
   layout!: Layout;
   root!: HTMLElement;
 
+  /**
+   * Web links never open on their own: the desktop shell shows its own
+   * confirmation; in the browser we ask here first.
+   */
   openExternal(url: string): void {
     const native = window.cairnNative;
-    if (native) void native.openExternal(url);
-    else window.open(url, '_blank', 'noopener,noreferrer');
+    if (native) {
+      void native.openExternal(url);
+      return;
+    }
+    void import('./ui/modal').then(async ({ confirm }) => {
+      const ok = await confirm('Open web link?', `This opens ${url} in a new browser tab. Cairn itself never connects to the internet.`, 'Open link', false);
+      if (ok) window.open(url, '_blank', 'noopener,noreferrer');
+    });
   }
 }
 

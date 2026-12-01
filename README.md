@@ -4,7 +4,7 @@ A local, offline, plugin-free Markdown notes app that works directly on an exist
 
 - **Same files:** a vault is just a folder of `.md` files. Wikilinks, embeds, frontmatter, callouts, tags, `.canvas` files and task notes all work as-is.
 - **Reads your Obsidian setup:** daily notes, templates, attachment folder, link style, theme/accent and graph color groups are imported from `.obsidian/`. Cairn **never writes** to `.obsidian/`; its own settings live in `.cairn/`, so you can switch back to Obsidian at any time.
-- **Offline by design:** no plugins, no telemetry, no update checks. The desktop build blocks every network request, and the page has a `connect-src 'none'` content security policy.
+- **Offline by design:** no plugins, no telemetry, no update checks, no AI. Network access is blocked at several layers and verified with Chromium's own network log. See [PRIVACY.md](PRIVACY.md), or run **Settings → Privacy → Run network check**.
 - **Deletes are safe:** deleted files go to the vault's `.trash/` folder.
 
 ## Two ways to run it
@@ -42,7 +42,7 @@ npm run app
 | Area | What's there |
 | --- | --- |
 | Editor | Live Preview (syntax hides when the cursor leaves), Source mode, Reading view (Ctrl+E), inline title rename, autosave, folding, find/replace, multiple cursors |
-| Markdown | Wikilinks with aliases, headings and block refs (`[[Note#Heading]]`, `[[Note#^id]]`), embeds (`![[Note]]`, sections, images, PDFs, audio, video), callouts (all types, foldable), tables, task lists, highlights, comments (`%% %%`), footnotes, frontmatter properties, code highlighting |
+| Markdown | LaTeX math (`$inline$`, `$$display$$`, rendered with KaTeX), wikilinks with aliases, headings and block refs (`[[Note#Heading]]`, `[[Note#^id]]`), embeds (`![[Note]]`, sections, images, PDFs, audio, video), callouts (all types, foldable), tables, task lists, highlights, comments (`%% %%`), footnotes, frontmatter properties, code highlighting |
 | Linking | `[[` autocomplete (notes, aliases, headings, blocks), `#` tag autocomplete, backlinks + unlinked mentions (with one-click linking), outgoing links, renames/moves update every link, page preview on hover (Ctrl+hover in the editor) |
 | Navigation | File explorer (drag & drop, context menus, sorting), quick switcher (Ctrl+O), command palette (Ctrl+P), search with `tag:` `path:` `file:` `"phrase"` `-exclude` (Ctrl+Shift+F), tags pane, bookmarks (imports `.obsidian/bookmarks.json`), outline, tabs, split panes, back/forward |
 | Graph | Global graph (Ctrl+G) and local graph, filters, color groups, forces, depth |

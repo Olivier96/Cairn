@@ -16,6 +16,7 @@ export interface NativeApi {
   onChange(cb: () => void): void;
   openExternal(url: string): Promise<void>;
   onBeforeClose?(cb: () => Promise<void>): void;
+  networkStatus?(): Promise<{ blocked: { url: string; time: number }[]; layers: string[] }>;
   platform: string;
 }
 

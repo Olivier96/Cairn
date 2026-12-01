@@ -2,6 +2,7 @@ import type { MarkdownConfig, InlineContext, BlockContext, Line } from '@lezer/m
 import { Tag, tags as t } from '@lezer/highlight';
 import { parseMixed } from '@lezer/common';
 import { yamlLanguage } from '@codemirror/lang-yaml';
+import { inlineMathEnd } from '../core/math';
 
 export const cairnTags = {
   wikilink: Tag.define(t.link),
@@ -10,6 +11,7 @@ export const cairnTags = {
   hashtag: Tag.define(),
   comment: Tag.define(t.comment),
   frontmatter: Tag.define(t.meta),
+  math: Tag.define(),
 };
 
 const WikiLinks: MarkdownConfig = {
@@ -167,4 +169,56 @@ const Frontmatter: MarkdownConfig = {
   ),
 };
 
-export const cairnMarkdownExtensions: MarkdownConfig[] = [Frontmatter, WikiLinks, Highlights, HashTags, Comments];
+const MathSyntax: MarkdownConfig = {
+  defineNodes: [
+    { name: 'InlineMath', style: cairnTags.math },
+    { name: 'BlockMath', block: true, style: cairnTags.math },
+    { name: 'MathMark', style: t.processingInstruction },
+  ],
+  parseInline: [
+    {
+      name: 'InlineMath',
+      before: 'InlineCode',
+      parse(cx: InlineContext, next: number, pos: number) {
+        if (next !== 36) return -1;
+        if (pos > cx.offset && cx.char(pos - 1) === 92) return -1;
+        const text = cx.slice(pos, cx.end);
+        const end = inlineMathEnd(text, 0);
+        if (end < 0) return -1;
+        const markLen = text[1] === '$' ? 2 : 1;
+        return cx.addElement(cx.elt('InlineMath', pos, pos + end, [cx.elt('MathMark', pos, pos + markLen), cx.elt('MathMark', pos + end - markLen, pos + end)]));
+      },
+    },
+  ],
+  parseBlock: [
+    {
+      name: 'BlockMath',
+      before: 'FencedCode',
+      parse(cx: BlockContext, line: Line) {
+        const text = line.text.slice(line.pos);
+        if (!text.startsWith('$$')) return false;
+        const start = cx.lineStart + line.pos;
+        const rest = text.slice(2).trimEnd();
+        if (rest.endsWith('$$') && rest.length >= 2) {
+          const end = cx.lineStart + line.text.trimEnd().length;
+          cx.nextLine();
+          cx.addElement(cx.elt('BlockMath', start, end, [cx.elt('MathMark', start, start + 2), cx.elt('MathMark', end - 2, end)]));
+          return true;
+        }
+        while (cx.nextLine()) {
+          const l = line.text.slice(line.pos).trimEnd();
+          if (l.endsWith('$$')) {
+            const end = cx.lineStart + line.pos + l.length;
+            cx.nextLine();
+            cx.addElement(cx.elt('BlockMath', start, end, [cx.elt('MathMark', start, start + 2), cx.elt('MathMark', end - 2, end)]));
+            return true;
+          }
+        }
+        cx.addElement(cx.elt('BlockMath', start, cx.prevLineEnd(), [cx.elt('MathMark', start, start + 2)]));
+        return true;
+      },
+    },
+  ],
+};
+
+export const cairnMarkdownExtensions: MarkdownConfig[] = [Frontmatter, MathSyntax, WikiLinks, Highlights, HashTags, Comments];

@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('cairnNative', {
   remove: (p) => ipcRenderer.invoke('fs:remove', p),
   exists: (p) => ipcRenderer.invoke('fs:exists', p),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  networkStatus: () => ipcRenderer.invoke('net:status'),
   onChange: (cb) => {
     ipcRenderer.on('fs:changed', () => cb());
   },

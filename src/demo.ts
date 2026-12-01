@@ -32,6 +32,12 @@ You can embed part of another note:
 ## Formatting
 Text can be *italic*, **bold**, ~~struck~~, ==highlighted== or \`code\`. Hide notes to yourself with %%comments like this%%.
 
+Math works too: $e^{i\\pi} + 1 = 0$, and display equations:
+
+$$
+\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}
+$$
+
 - [x] Open the demo vault
 - [ ] Toggle reading view with **Ctrl+E**
 - [ ] Check today's [[${today}|daily note]]

@@ -716,3 +716,24 @@ input[type=range] { accent-color: var(--accent); }
   .markdown-sizer { padding: 16px 16px 40vh; }
   .settings-nav { width: 130px; }
 }
+
+/* ============================================================ math */
+.math-block { display: block; overflow-x: auto; overflow-y: hidden; text-align: center; margin: 0.6em 0; padding: 2px 0; }
+.math-inline .katex { font-size: 1.08em; }
+.cm-content .math { white-space: normal; }
+.cm-math-inline { cursor: text; }
+.cm-math-block { cursor: text; }
+.cm-math-preview { opacity: 0.85; border-top: 1px dashed var(--border-strong); padding-top: 6px; }
+.cm-math-source { font-family: var(--font-mono); font-size: 0.9em; color: var(--accent-strong); }
+.math-error, .katex-error { color: var(--danger) !important; font-family: var(--font-mono); font-size: 0.9em; }
+
+/* privacy page */
+.privacy-list { margin: 6px 0 12px; padding-left: 20px; color: var(--text-muted); line-height: 1.55; font-size: 13px; }
+.settings-body h3 { font-size: 14px; margin: 18px 0 6px; }
+.net-check-results { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+.net-check-row { display: flex; gap: 10px; align-items: baseline; font-size: 13px; padding: 8px 10px; border-radius: var(--radius-m); background: var(--bg-secondary); flex-wrap: wrap; }
+.net-check-badge { font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+.net-check-row.is-ok .net-check-badge { background: color-mix(in srgb, var(--success) 20%, transparent); color: var(--success); }
+.net-check-row.is-bad .net-check-badge { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); }
+.net-check-name { font-weight: 600; }
+.net-check-detail { color: var(--text-muted); flex-basis: 100%; font-size: 12px; }

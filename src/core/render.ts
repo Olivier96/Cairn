@@ -7,6 +7,7 @@ import { parseLinkText, parseYaml, sectionRange, slug, splitFrontmatter, stripBl
 import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS } from './vault';
 import { languageFor } from '../editor/languages';
 import { h, icon } from '../ui/dom';
+import { inlineMathEnd, renderMathIn } from './math';
 
 export interface RenderOptions {
   sourcePath: string;
@@ -31,6 +32,68 @@ type MD = InstanceType<typeof MarkdownIt>;
 function createMarkdown(breaks: boolean): MD {
   const md = new MarkdownIt({ html: true, linkify: true, breaks, typographer: false });
   md.use(footnote);
+
+  // $inline$ and $$display$$ math (rendered with KaTeX after sanitizing)
+  md.inline.ruler.before('escape', 'math_inline', (state: StateInline, silent: boolean) => {
+    const src: string = state.src;
+    const pos: number = state.pos;
+    if (src.charCodeAt(pos) !== 0x24) return false;
+    if (pos > 0 && src.charCodeAt(pos - 1) === 0x5c) return false;
+    const end = inlineMathEnd(src.slice(0, state.posMax), pos);
+    if (end < 0) return false;
+    if (!silent) {
+      const display = src.charCodeAt(pos + 1) === 0x24;
+      const t = state.push('math_inline', '', 0);
+      t.content = src.slice(pos + (display ? 2 : 1), end - (display ? 2 : 1));
+      t.meta = { display };
+    }
+    state.pos = end;
+    return true;
+  });
+  md.renderer.rules.math_inline = (tokens: Token[], idx: number) => {
+    const t = tokens[idx];
+    return t.meta?.display
+      ? `<span class="math math-block math-inline-display" data-tex="${esc(t.content)}"></span>`
+      : `<span class="math math-inline" data-tex="${esc(t.content)}"></span>`;
+  };
+  md.block.ruler.before('fence', 'math_block', (state: any, startLine: number, endLine: number, silent: boolean) => {
+    const start = state.bMarks[startLine] + state.tShift[startLine];
+    const max = state.eMarks[startLine];
+    if (state.sCount[startLine] - state.blkIndent >= 4) return false;
+    const first = state.src.slice(start, max);
+    if (!first.startsWith('$$')) return false;
+    if (silent) return true;
+    let content: string;
+    let next = startLine;
+    const rest = first.slice(2);
+    if (rest.trimEnd().endsWith('$$') && rest.trim().length >= 2) {
+      content = rest.trimEnd().slice(0, -2);
+    } else {
+      const lines = [rest];
+      let closed = false;
+      while (++next < endLine) {
+        const s = state.bMarks[next] + state.tShift[next];
+        const e = state.eMarks[next];
+        if (s < e && state.sCount[next] < state.blkIndent) break;
+        const line = state.src.slice(s, e);
+        if (line.trimEnd().endsWith('$$')) {
+          lines.push(line.trimEnd().slice(0, -2));
+          closed = true;
+          break;
+        }
+        lines.push(line);
+      }
+      if (!closed) return false;
+      content = lines.join('\n');
+    }
+    state.line = next + 1;
+    const t = state.push('math_block', 'div', 0);
+    t.block = true;
+    t.content = content;
+    t.map = [startLine, state.line];
+    return true;
+  }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
+  md.renderer.rules.math_block = (tokens: Token[], idx: number) => `<div class="math math-block" data-tex="${esc(tokens[idx].content)}"></div>\n`;
 
   md.inline.ruler.before('link', 'wikilink', (state: StateInline, silent: boolean) => {
     const src: string = state.src;
@@ -202,10 +265,24 @@ DOMPurify.addHook('uponSanitizeElement', (node) => {
   if ((node as Element).tagName === 'IFRAME') (node as Element).remove();
 });
 
+const REMOTE = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\//i;
+DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+  // Raw HTML in a note can't make the app reach the network: drop remote
+  // sources (images, video posters, srcsets…). Plain links stay clickable and
+  // only open after you confirm.
+  const name = data.attrName;
+  if (name === 'href' && (node as Element).tagName === 'A') return;
+  if (['src', 'srcset', 'poster', 'data', 'background', 'action', 'formaction', 'href', 'xlink:href', 'cite', 'longdesc', 'ping'].includes(name)) {
+    if (REMOTE.test(data.attrValue) || name === 'ping' || name === 'srcset') data.keepAttr = false;
+  }
+  if (name === 'style' && /url\s*\(/i.test(data.attrValue)) data.keepAttr = false;
+});
+
 function sanitize(html: string): string {
   return DOMPurify.sanitize(html, {
     ADD_ATTR: ['data-href', 'data-src', 'data-line', 'data-tag', 'data-heading', 'data-lang', 'target', 'rel'],
-    FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'button', 'select'],
+    FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'button', 'select', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'portal', 'applet', 'script', 'noscript', 'template'],
+    FORBID_ATTR: ['ping', 'srcset', 'formaction', 'background', 'poster'],
     ALLOW_DATA_ATTR: true,
   });
 }
@@ -255,6 +332,7 @@ export async function renderMarkdown(text: string, el: HTMLElement, opts: Render
 }
 
 function postProcess(root: HTMLElement, opts: RenderOptions & { lineOffset: number }): void {
+  renderMathIn(root);
   // Callouts
   root.querySelectorAll('blockquote').forEach((bq) => {
     const first = bq.firstElementChild;

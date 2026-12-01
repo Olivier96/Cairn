@@ -34,6 +34,7 @@ const markdownStyle = HighlightStyle.define([
   { tag: cairnTags.comment, class: 'cm-comment-text' },
   { tag: cairnTags.wikilink, class: 'cm-wikilink-text' },
   { tag: cairnTags.frontmatter, class: 'cm-frontmatter' },
+  { tag: cairnTags.math, class: 'cm-math-source' },
 ]);
 
 function wrapWith(marker: string, end = marker) {
@@ -138,7 +139,7 @@ export function createEditor(parent: HTMLElement, opts: EditorOptions): EditorVi
     editorCore(),
     pathCompartment.of(notePath.of(opts.path)),
     modeCompartment.of(opts.live ? livePreview() : []),
-    spellCompartment.of(EditorView.contentAttributes.of({ spellcheck: String(app.settings.spellcheck), autocorrect: 'on', autocapitalize: 'on' })),
+    spellCompartment.of(EditorView.contentAttributes.of({ spellcheck: String(app.vault.fs.kind === 'desktop' ? app.settings.spellcheck : app.settings.browserSpellcheck), autocorrect: 'on', autocapitalize: 'on' })),
     history(),
     drawSelection(),
     dropCursor(),

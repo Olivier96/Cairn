@@ -33,6 +33,8 @@ export interface Settings {
   strictLineBreaks: boolean;
   showInlineTitle: boolean;
   spellcheck: boolean;
+  /** Spellcheck in the browser version (off by default: Chrome/Edge can send text to cloud spell checkers). */
+  browserSpellcheck: boolean;
   newFileLocation: 'root' | 'current' | 'folder';
   newFileFolder: string;
   attachmentFolder: string;
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   strictLineBreaks: false,
   showInlineTitle: true,
   spellcheck: true,
+  browserSpellcheck: false,
   newFileLocation: 'root',
   newFileFolder: '',
   attachmentFolder: '/',

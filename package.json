@@ -46,6 +46,7 @@
     "d3-force": "^3.0.1",
     "dayjs": "^1.11.23",
     "dompurify": "^3.5.0",
+    "katex": "^0.19.1",
     "lucide": "^1.85.0",
     "markdown-it": "^15.0.3",
     "markdown-it-footnote": "^4.0.0",

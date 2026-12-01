@@ -10,6 +10,24 @@ let root = null; // absolute path of the open vault
 let watcher = null;
 let closing = false;
 
+// ---------------------------------------------------------------- offline lock
+// Several independent layers, so a gap in one is covered by the others:
+//  1. Every hostname resolves to "not found" (no DNS lookups ever leave the machine).
+//  2. All traffic is pointed at a dead local proxy, so even raw IP addresses go nowhere.
+//  3. Every request that isn't a local file/blob/data URL is cancelled (below).
+//  4. The page itself has a Content-Security-Policy with connect-src 'none'.
+// Chromium's background services (component updates, DNS prefetch, pings…) are off too.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+app.commandLine.appendSwitch('proxy-server', '127.0.0.1:9');
+app.commandLine.appendSwitch('proxy-bypass-list', '<-loopback>');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('dns-prefetch-disable');
+app.commandLine.appendSwitch('no-pings');
+app.commandLine.appendSwitch('disable-features', 'NetworkTimeServiceQuerying,AutofillServerCommunication,OptimizationHints,MediaRouter,DialMediaRouteProvider,SpellcheckService,NetworkPrediction');
+const blocked = [];
+
 // Lets tests (or a portable USB setup) keep settings in a chosen folder.
 if (process.env.CAIRN_USER_DATA) app.setPath('userData', process.env.CAIRN_USER_DATA);
 
@@ -150,17 +168,38 @@ handle('fs:remove', async (p) => {
 });
 handle('fs:exists', async (p) => fs.existsSync(resolveIn(p)));
 handle('shell:openExternal', async (url) => {
-  if (typeof url === 'string' && /^(https?|mailto):/i.test(url)) await shell.openExternal(url);
+  if (typeof url !== 'string' || !/^(https?|mailto):/i.test(url)) return;
+  // Ask in a native dialog the page can't fake or skip.
+  const res = await dialog.showMessageBox(win, {
+    type: 'question',
+    buttons: ['Cancel', 'Open in browser'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Open web link?',
+    message: 'Open this link in your web browser?',
+    detail: `${url}\n\nCairn itself never connects to the internet. This hands the link to your browser.`,
+  });
+  if (res.response === 1) await shell.openExternal(url);
 });
+handle('net:status', async () => ({ blocked: blocked.slice(-50), layers: ['dns', 'proxy', 'request-filter', 'csp'] }));
 ipcMain.on('app:ready-to-close', () => {
   closing = true;
   if (win && !win.isDestroyed()) win.close();
 });
 
+const LOCAL_SCHEMES = /^(file|blob|data|devtools|chrome|chrome-extension|chrome-devtools):/i;
+
 function lockDownNetwork() {
   const ses = session.defaultSession;
-  // The app is fully offline: refuse every request that leaves the machine.
-  ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*', 'ftp://*/*'] }, (_d, cb) => cb({ cancel: true }));
+  // Allow-list, not block-list: anything that isn't a local file/blob/data URL is cancelled.
+  ses.webRequest.onBeforeRequest((details, cb) => {
+    if (LOCAL_SCHEMES.test(details.url)) return cb({});
+    blocked.push({ url: details.url.slice(0, 300), time: Date.now() });
+    if (blocked.length > 200) blocked.shift();
+    cb({ cancel: true });
+  });
+  ses.setProxy({ proxyRules: '127.0.0.1:9', proxyBypassRules: '<-loopback>' }).catch(() => {});
+  ses.setSpellCheckerDictionaryDownloadURL('file:///nonexistent/');
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');
 }
@@ -197,6 +236,10 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('file://')) e.preventDefault();
   });
+  win.webContents.on('will-redirect', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault());
   win.on('close', (e) => {
     const cfg = loadConfig();
     const b = win.getNormalBounds();

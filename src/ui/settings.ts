@@ -2,6 +2,7 @@ import { app } from '../app';
 import { saveSettings, Settings } from '../core/settings';
 import { h } from './dom';
 import { Modal } from './modal';
+import { runNetworkCheck } from './netcheck';
 
 type Section = { title: string; build: (el: HTMLElement) => void };
 
@@ -34,6 +35,7 @@ export class SettingsModal extends Modal {
       { title: 'Templates', build: (el) => this.templates(el) },
       { title: 'Tasks', build: (el) => this.tasks(el) },
       { title: 'Hotkeys', build: (el) => this.hotkeys(el) },
+      { title: 'Privacy', build: (el) => this.privacy(el) },
       { title: 'About', build: (el) => this.about(el) },
     ];
     this.sections.forEach((s, i) => {
@@ -121,7 +123,11 @@ export class SettingsModal extends Modal {
   private editor(el: HTMLElement): void {
     const s = app.settings;
     this.row(el, 'Default view for new tabs', '', this.select(() => s.defaultMode, (v) => (s.defaultMode = v), [['live', 'Live Preview'], ['source', 'Source mode'], ['reading', 'Reading view']]));
-    this.row(el, 'Spellcheck', 'Takes effect for newly opened notes.', this.toggle(() => s.spellcheck, (v) => (s.spellcheck = v)));
+    if (app.vault.fs.kind === 'desktop') {
+      this.row(el, 'Spellcheck', "Uses your operating system's built-in spell checker, on this computer. Takes effect for newly opened notes.", this.toggle(() => s.spellcheck, (v) => (s.spellcheck = v)));
+    } else {
+      this.row(el, 'Spellcheck', 'Off by default in the browser: if Chrome\'s "Enhanced spell check" or Edge\'s "Microsoft Editor" is turned on, the browser sends what you type to Google or Microsoft to check it. Only turn this on if those are off. Takes effect for newly opened notes.', this.toggle(() => s.browserSpellcheck, (v) => (s.browserSpellcheck = v)));
+    }
     this.row(el, 'Strict line breaks', 'When on, a single line break is ignored in reading view (standard Markdown).', this.toggle(() => s.strictLineBreaks, (v) => (s.strictLineBreaks = v)));
   }
 
@@ -158,6 +164,41 @@ export class SettingsModal extends Modal {
       list.appendChild(h('div', { class: 'hotkey-row' }, h('span', null, c.name), h('span', null, ...(c.hotkeys ?? []).map((k) => h('kbd', null, k.replace('Mod', navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'))))));
     }
     el.appendChild(list);
+  }
+
+  private privacy(el: HTMLElement): void {
+    const desktop = app.vault.fs.kind === 'desktop';
+    const list = (items: string[]) => h('ul', { class: 'privacy-list' }, ...items.map((t) => h('li', null, t)));
+    el.append(
+      h('p', null, 'Cairn has no online features at all: no accounts, sync, AI, telemetry, crash reports or update checks. Your notes are only ever read from and written to the vault folder on this computer.'),
+      h('h3', null, 'What stops it from going online'),
+      list([
+        'The page runs under a strict security policy that forbids every network connection, image, font or frame from the internet.',
+        'Images, iframes and other web content written into notes are stripped out before anything is shown.',
+        'Web links in notes only open after you confirm, and they open in your normal browser, not in Cairn.',
+        ...(desktop
+          ? [
+              'Desktop app: every web address resolves to "not found", all traffic is pointed at a dead local address, and any request that isn\'t a local file is cancelled.',
+              "Desktop app: spellcheck uses your operating system's built-in checker on this computer.",
+            ]
+          : [
+              'Browser version: the browser itself still does its own things (updates, sync, extensions). Extensions can\'t see files opened from your disk unless you allowed "access to file URLs".',
+              'Browser version: spellcheck is off by default because Chrome\'s "Enhanced spell check" and Edge\'s "Microsoft Editor" send typed text to Google or Microsoft.',
+            ]),
+      ]),
+      h('h3', null, 'Check it yourself'),
+      h('p', null, 'This tries to reach the internet in each way a web page can. Every line should say "Blocked".'),
+    );
+    const out = h('div', { class: 'net-check-results' });
+    const btn = h('button', { class: 'btn mod-cta', onclick: async () => {
+      btn.setAttribute('disabled', '');
+      out.replaceChildren(h('p', null, 'Checking…'));
+      const res = await runNetworkCheck();
+      out.replaceChildren(...res.map((r) => h('div', { class: `net-check-row ${r.blocked ? 'is-ok' : 'is-bad'}` }, h('span', { class: 'net-check-badge' }, r.blocked ? 'Blocked' : 'NOT BLOCKED'), h('span', { class: 'net-check-name' }, r.name), h('span', { class: 'net-check-detail' }, r.detail))));
+      btn.removeAttribute('disabled');
+    } }, 'Run network check');
+    el.append(btn, out);
+    if (desktop) el.append(h('p', { class: 'setting-desc' }, 'For a guarantee that doesn\'t depend on Cairn at all, ask IT to add an outbound firewall rule that blocks Cairn.exe. Then Windows itself refuses any connection.'));
   }
 
   private about(el: HTMLElement): void {
