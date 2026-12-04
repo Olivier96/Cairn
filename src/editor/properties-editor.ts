@@ -44,6 +44,7 @@ function redrawAll(): void {
     const ed = (leaf.view as unknown as { editor?: EditorView | null }).editor;
     ed?.dispatch({ effects: refreshProperties.of(null) });
   }
+  app.emit('properties-redraw');
 }
 
 /** Property types: .obsidian/types.json (read only), overridden by Cairn's own .cairn/types.json. */
@@ -142,23 +143,59 @@ function keyOf(item: { key: unknown }): string {
 // ---------------------------------------------------------------- focus continuity
 
 interface PendingFocus {
-  view: EditorView;
+  /** The host the focus belongs to (an EditorView, or a note's reading view). */
+  id: object;
   key: string;
   role: 'value' | 'add' | 'key' | 'new';
 }
 let pending: PendingFocus | null = null;
 
-/** Called by the "Add file property" command. */
-export function requestNewProperty(view: EditorView): void {
-  pending = { view, key: '', role: 'new' };
+/**
+ * Where a properties block lives. Live Preview edits the CodeMirror document
+ * directly; reading view edits the note's (hidden) editor and redraws the block.
+ */
+export interface PropertiesHost {
+  /** Identity used to keep focus on the right field across redraws. */
+  readonly id: object;
+  /** Replace the frontmatter text `source` with `next`. False if the note changed underneath. */
+  replace(dom: HTMLElement, source: string, next: string): boolean;
+  /** Show the raw YAML, at `key`'s line if given. */
+  editSource(dom: HTMLElement, key?: string): void;
+}
+
+function editorHost(view: EditorView): PropertiesHost {
+  return {
+    id: view,
+    replace(dom, source, next) {
+      let from: number;
+      try {
+        from = view.posAtDOM(dom);
+      } catch {
+        return false;
+      }
+      if (view.state.sliceDoc(from, from + source.length) !== source) return false;
+      view.dispatch({ changes: { from, to: from + source.length, insert: next }, userEvent: 'input.properties' });
+      return true;
+    },
+    editSource: (dom, key) => editSource(view, dom, key),
+  };
+}
+
+/** Called by the "Add file property" command: open the "new property" row in `root`. */
+export function requestNewPropertyIn(id: object, root: HTMLElement): void {
+  pending = { id, key: '', role: 'new' };
   requestAnimationFrame(() => {
-    if (pending?.role !== 'new' || pending.view !== view) return;
-    const dom = view.dom.querySelector<HTMLElement & { cairnOpenNew?: () => void }>('.cm-properties-editor');
+    if (pending?.role !== 'new' || pending.id !== id) return;
+    const dom = root.querySelector<HTMLElement & { cairnOpenNew?: () => void }>('.cm-properties-editor');
     if (dom?.cairnOpenNew) {
       pending = null;
       dom.cairnOpenNew();
     }
   });
+}
+
+export function requestNewProperty(view: EditorView): void {
+  requestNewPropertyIn(view, view.dom);
 }
 
 // ---------------------------------------------------------------- the widget
@@ -178,7 +215,7 @@ export class PropertiesEditorWidget extends WidgetType {
     return true;
   }
   toDOM(view: EditorView): HTMLElement {
-    return buildEditor(view, this.source, this.sourcePath);
+    return buildEditor(editorHost(view), this.source, this.sourcePath);
   }
 }
 
@@ -200,13 +237,18 @@ function editSource(view: EditorView, dom: HTMLElement, key?: string): void {
   view.dispatch({ selection: { anchor: target.to } });
 }
 
-function buildEditor(view: EditorView, source: string, sourcePath: string): HTMLElement {
+/** The properties editor for reading view (or anywhere outside the editor). */
+export function buildPropertiesEditor(host: PropertiesHost, source: string, sourcePath: string): HTMLElement {
+  return buildEditor(host, source, sourcePath);
+}
+
+function buildEditor(host: PropertiesHost, source: string, sourcePath: string): HTMLElement {
   const dom = h('div', { class: 'cm-properties-editor metadata-container' }) as HTMLElement & { cairnOpenNew?: () => void };
   const parts = splitFm(source);
   const doc = parts ? YAML.parseDocument(parts.body) : null;
   const heading = h('div', { class: 'metadata-properties-heading' },
     h('span', { class: 'metadata-properties-title' }, 'Properties'),
-    h('button', { class: 'clickable-icon metadata-edit-source', title: 'Edit as YAML', onclick: (e: MouseEvent) => { e.preventDefault(); editSource(view, dom); } }, icon('Text', 14)));
+    h('button', { class: 'clickable-icon metadata-edit-source', title: 'Edit as YAML', onclick: (e: MouseEvent) => { e.preventDefault(); host.editSource(dom); } }, icon('Text', 14)));
   dom.appendChild(heading);
 
   // Invalid YAML or not a key/value list: show it read-only and offer the source.
@@ -217,7 +259,7 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
     dom.addEventListener('mousedown', (e) => {
       if ((e.target as HTMLElement).closest('a')) return;
       e.preventDefault();
-      editSource(view, dom);
+      host.editSource(dom);
     });
     attachLinkHandlers(dom, () => sourcePath);
     return dom;
@@ -230,7 +272,7 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
   const activators = new Map<string, { value: () => void; add?: () => void; key: () => void }>();
 
   /** Rewrite the frontmatter and replace it in the editor as one undoable change. */
-  const commit = (mutate: (d: Document) => void, focus?: Omit<PendingFocus, 'view'>) => {
+  const commit = (mutate: (d: Document) => void, focus?: Omit<PendingFocus, 'id'>) => {
     const fresh = YAML.parseDocument(parts.body) as unknown as Document;
     if (fresh.contents == null) fresh.contents = fresh.createNode({}) as YAMLMap;
     mutate(fresh);
@@ -240,21 +282,14 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
       if (focus) focusTarget(focus);
       return;
     }
-    let from: number;
-    try {
-      from = view.posAtDOM(dom);
-    } catch {
-      return;
-    }
-    if (view.state.sliceDoc(from, from + source.length) !== source) {
+    pending = focus ? { id: host.id, ...focus } : null;
+    if (!host.replace(dom, source, next)) {
+      pending = null;
       notice('The note changed; please try again.');
-      return;
     }
-    pending = focus ? { view, ...focus } : null;
-    view.dispatch({ changes: { from, to: from + source.length, insert: next }, userEvent: 'input.properties' });
   };
 
-  const setValue = (key: string, value: unknown, type: PropType, focus?: Omit<PendingFocus, 'view'>) =>
+  const setValue = (key: string, value: unknown, type: PropType, focus?: Omit<PendingFocus, 'id'>) =>
     commit((d) => {
       const old = d.get(key, true);
       const node = d.createNode(value);
@@ -286,14 +321,14 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
           },
         })),
         'separator',
-        { title: 'Edit as YAML', icon: 'Text', onClick: () => editSource(view, dom, key) },
+        { title: 'Edit as YAML', icon: 'Text', onClick: () => host.editSource(dom, key) },
         { title: 'Remove property', icon: 'Trash2', danger: true, onClick: () => commit((d) => void d.delete(key)) },
       ]);
     iconBtn.addEventListener('click', menu);
     row.addEventListener('contextmenu', menu);
 
     // Rename
-    const renameTo = (name: string, focus?: Omit<PendingFocus, 'view'>) => {
+    const renameTo = (name: string, focus?: Omit<PendingFocus, 'id'>) => {
       const clean = name.trim();
       if (!clean || clean === key) {
         keyInput.value = key;
@@ -326,7 +361,7 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
       keyDone = false;
     });
 
-    const nextFocus = (dir: 1 | -1): Omit<PendingFocus, 'view'> | undefined => {
+    const nextFocus = (dir: 1 | -1): Omit<PendingFocus, 'id'> | undefined => {
       const k = keyAfter(key, dir);
       return k ? { key: k, role: 'value' } : undefined;
     };
@@ -337,10 +372,10 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
       const pre = h('pre', { class: 'metadata-object', title: 'Click to edit as YAML' }, YAML.stringify(value, YAML_OUT).trim());
       pre.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        editSource(view, dom, key);
+        host.editSource(dom, key);
       });
       valueEl.appendChild(pre);
-      act.value = () => editSource(view, dom, key);
+      act.value = () => host.editSource(dom, key);
     } else if (type === 'checkbox') {
       const box = h('input', { type: 'checkbox', class: 'metadata-input-checkbox task-checkbox' });
       box.checked = value === true;
@@ -369,7 +404,7 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
         pills.appendChild(pill);
       });
       const add = h('input', { class: 'multi-select-input', type: 'text', placeholder: items.length ? '' : 'Empty', spellcheck: false });
-      const addItem = (focus: Omit<PendingFocus, 'view'> | undefined) => {
+      const addItem = (focus: Omit<PendingFocus, 'id'> | undefined) => {
         const raw = add.value.trim().replace(/,$/, '');
         if (!raw) return false;
         const vals = raw.split(/\s*,\s*/).filter(Boolean).map((v) => (type === 'tags' ? v.replace(/^#/, '') : v));
@@ -514,7 +549,7 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
   dom.appendChild(addBtn);
   attachLinkHandlers(dom, () => sourcePath);
 
-  function focusTarget(f: Omit<PendingFocus, 'view'>): void {
+  function focusTarget(f: Omit<PendingFocus, 'id'>): void {
     if (f.role === 'new') return openNew();
     const a = activators.get(f.key);
     if (!a) return;
@@ -523,7 +558,7 @@ function buildEditor(view: EditorView, source: string, sourcePath: string): HTML
     else a.value();
   }
 
-  if (pending && pending.view === view) {
+  if (pending && pending.id === host.id) {
     const f = pending;
     pending = null;
     // Focus once the widget is in the document.

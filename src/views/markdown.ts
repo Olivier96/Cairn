@@ -7,6 +7,7 @@ import { IMAGE_EXTS } from '../core/vault';
 import { sectionRange, splitFrontmatter } from '../core/parse';
 import { renderMarkdown, attachLinkHandlers, toggleTaskLine } from '../core/render';
 import { createEditor, modeCompartment, pathCompartment, vimCompartment, vimExtension } from '../editor/setup';
+import { buildPropertiesEditor, PropertiesHost } from '../editor/properties-editor';
 import { livePreview, notePath, vaultVersion } from '../editor/livepreview';
 import { h, icon, clear } from '../ui/dom';
 import { showMenu, MenuEntry } from '../ui/menu';
@@ -95,6 +96,9 @@ export class MarkdownView extends View {
         }
       }),
       app.on('settings-changed', () => this.applySettings()),
+      app.on('properties-redraw', () => {
+        if (this.mode === 'reading') this.refreshReadingProperties(true);
+      }),
       app.on('vim-write', () => {
         if (app.workspace.activeLeaf === this.leaf) void this.flush();
       }),
@@ -168,6 +172,7 @@ export class MarkdownView extends View {
       onChange: () => {
         this.dirty = true;
         this.save();
+        if (this.mode === 'reading') this.refreshReadingProperties();
         app.emit('editor-change', this);
       },
       onPaste: (e, view) => this.handlePaste(e, view),
@@ -217,11 +222,72 @@ export class MarkdownView extends View {
     const holder = h('div');
     await renderMarkdown(text, holder, {
       sourcePath: this.file.path,
-      showProperties: true,
       onToggleTask: (line, checked) => this.toggleTask(line, checked),
     });
     this.readingEl.replaceChildren(...holder.childNodes);
+    this.readingProps = null;
+    this.readingPropsSource = null;
+    this.refreshReadingProperties();
     this.scroller.scrollTop = scroll;
+  }
+
+  // ------------------------------------------------------------ properties in reading view
+
+  private readingProps: HTMLElement | null = null;
+  private readingPropsSource: string | null = null;
+
+  /** The frontmatter block exactly as it stands in the note (no trailing newline). */
+  private frontmatterSource(): string | null {
+    const text = this.editor?.state.doc.toString() ?? '';
+    const fm = splitFrontmatter(text);
+    return fm.end ? text.slice(0, fm.end).replace(/\r?\n$/, '') : null;
+  }
+
+  /** Editable properties at the top of reading view; edits go into the note like in Live Preview. */
+  private readingHost: PropertiesHost = {
+    id: this,
+    replace: (_dom, source, next) => {
+      const ed = this.editor;
+      if (!ed || ed.state.sliceDoc(0, source.length) !== source) return false;
+      ed.dispatch({ changes: { from: 0, to: source.length, insert: next }, userEvent: 'input.properties' });
+      return true;
+    },
+    editSource: (_dom, key) => {
+      this.setMode(app.settings.defaultMode === 'source' ? 'source' : 'live');
+      const ed = this.editor;
+      if (!ed) return;
+      const doc = ed.state.doc;
+      let target = doc.line(Math.min(2, doc.lines));
+      for (let n = 2; key && n <= doc.lines; n++) {
+        const l = doc.line(n);
+        if (/^(---|\.\.\.)\s*$/.test(l.text)) break;
+        if (l.text.startsWith(`${key}:`) || l.text.startsWith(`"${key}":`) || l.text.startsWith(`'${key}':`)) {
+          target = l;
+          break;
+        }
+      }
+      ed.focus();
+      ed.dispatch({ selection: { anchor: target.to }, effects: EditorView.scrollIntoView(target.from, { y: 'center' }) });
+    },
+  };
+
+  /** Root to look for the reading-view properties block in (for "Add file property"). */
+  get readingRoot(): HTMLElement {
+    return this.readingEl;
+  }
+
+  refreshReadingProperties(force = false): void {
+    if (this.mode !== 'reading' || !this.file) return;
+    const source = this.frontmatterSource();
+    if (!force && source === this.readingPropsSource && (source == null || this.readingProps?.isConnected)) return;
+    this.readingPropsSource = source;
+    const next = source != null ? buildPropertiesEditor(this.readingHost, source, this.file.path) : null;
+    next?.classList.add('reading-properties');
+    if (this.readingProps?.isConnected) {
+      if (next) this.readingProps.replaceWith(next);
+      else this.readingProps.remove();
+    } else if (next) this.readingEl.prepend(next);
+    this.readingProps = next;
   }
 
   private toggleTask(line: number, checked: boolean): void {

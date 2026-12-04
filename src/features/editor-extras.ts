@@ -1,7 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 import { app } from '../app';
 import { splitFrontmatter } from '../core/parse';
-import { loadPropertyTypes, requestNewProperty } from '../editor/properties-editor';
+import { loadPropertyTypes, requestNewProperty, requestNewPropertyIn } from '../editor/properties-editor';
 import { emptyTable, focusTableCell } from '../editor/table-editor';
 import type { MenuEntry } from '../ui/menu';
 
@@ -25,6 +25,14 @@ function hasEditor(): boolean {
 }
 
 function addProperty(): void {
+  // In reading view, add the property right there instead of switching to the editor.
+  const view = app.workspace.activeLeaf?.view as unknown as (EditableView & { readingRoot?: HTMLElement }) | undefined;
+  if (view && view.mode === 'reading' && view.editor && view.readingRoot) {
+    const ed = view.editor;
+    if (!splitFrontmatter(ed.state.doc.toString()).end) ed.dispatch({ changes: { from: 0, insert: '---\n---\n' } });
+    requestNewPropertyIn(view, view.readingRoot);
+    return;
+  }
   const ed = activeEditor();
   if (!ed) return;
   const fm = splitFrontmatter(ed.state.doc.toString());

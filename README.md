@@ -49,7 +49,7 @@ npm run app
 | Canvas | `.canvas` (JSON Canvas) boards with text, note, link and group cards, connections, colors, undo |
 | Bases | `.base` files, ` ```base ` blocks and embeds: filters, formulas, table/cards/list views, sorting, grouping, summaries, editable cells |
 | Diagrams | Mermaid code blocks (flowcharts, sequence diagrams and more), following the app theme |
-| Properties & tables | Typed property editor (dates, checkboxes, tags, lists; reads `.obsidian/types.json`), tables edited in place with row/column tools |
+| Properties & tables | Typed property editor in Live Preview and reading view (dates, checkboxes, tags, lists; reads `.obsidian/types.json`), tables edited in place with row/column tools |
 | Search | `OR`, `-exclude`, `( )`, `"phrases"`, `/regex/`, `tag:` `path:` `file:` `content:` `line:` `block:` `section:` `task:` operators, `[property:value]`; vault-wide find & replace; ` ```query ` blocks |
 | Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |
 | Safety | File recovery: earlier versions of every note (even deleted ones) with diff and restore |
