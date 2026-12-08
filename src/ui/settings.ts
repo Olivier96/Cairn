@@ -35,6 +35,7 @@ export class SettingsModal extends Modal {
       { title: 'Daily notes', build: (el) => this.daily(el) },
       { title: 'Templates', build: (el) => this.templates(el) },
       { title: 'Tasks', build: (el) => this.tasks(el) },
+      { title: 'Timeline', build: (el) => this.timeline(el) },
       { title: 'File recovery', build: (el) => this.recovery(el) },
       { title: 'Hotkeys', build: (el) => this.hotkeys(el) },
       { title: 'Privacy', build: (el) => this.privacy(el) },
@@ -185,6 +186,14 @@ export class SettingsModal extends Modal {
         notice('Saved versions cleared');
       }
     } }, 'Clear'));
+  }
+
+  private timeline(el: HTMLElement): void {
+    const s = app.settings.timeline;
+    el.append(h('p', { class: 'setting-desc' }, 'The timeline is built from your notes. Dates can be rough or exact: 2027, 2027-Q2, 2027-06, 2027-W24, 2027-06-17, or a period like 2027-06..2027-06-30.'));
+    this.row(el, 'Milestone tag', 'Notes with this tag (or "type" set to it) are milestones.', this.text(() => s.milestoneTag, (v) => (s.milestoneTag = v.replace(/^#/, '') || 'milestone'), 'milestone'));
+    this.row(el, 'Phase tag', 'Notes with this tag are phases. The bullets in a phase note are its steps.', this.text(() => s.phaseTag, (v) => (s.phaseTag = v.replace(/^#/, '') || 'phase'), 'phase'));
+    this.row(el, 'Folder for new milestones and phases', '', this.text(() => s.folder, (v) => (s.folder = v), 'Milestones'));
   }
 
   private tasks(el: HTMLElement): void {

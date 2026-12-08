@@ -4,6 +4,8 @@ import dayjs from 'dayjs';
 export function demoFiles(): Record<string, string> {
   const d = (n: number) => dayjs().add(n, 'day').format('YYYY-MM-DD');
   const today = d(0);
+  // The sample plan is for the year that's coming up (next year once autumn is over).
+  const Y = dayjs().add(2, 'month').year();
   return {
     '.obsidian/app.json': JSON.stringify({ attachmentFolderPath: 'Attachments', newFileLocation: 'root', alwaysUpdateLinks: true }, null, 2),
     '.obsidian/daily-notes.json': JSON.stringify({ folder: 'Daily', format: 'YYYY-MM-DD', template: 'Templates/Daily' }, null, 2),
@@ -30,6 +32,7 @@ Cairn is a **local, offline** notes app that works directly on a folder of Markd
 > - Type \`[[\` to link a note, and \`#\` for tags.
 > - Open the [[Graph view]] or the [[Project map.canvas|project canvas]].
 > - See [[Diagrams and databases]] for Mermaid and Bases.
+> - Open the **Timeline** from the ribbon, or see [[Year plan]], for a plan that starts rough and gets sharper.
 
 ## Linking
 Links work both ways: this note links to [[Linking your thinking]], and that note will show this one in its **backlinks** panel on the right. Links to notes that don't exist yet, like [[Someday list]], are created when you click them.
@@ -197,7 +200,7 @@ priority: high
 due: ${d(2)}
 scheduled: ${d(0)}
 contexts: [writing]
-projects: ["[[Website relaunch]]"]
+projects: ["[[Website relaunch]]", "[[Beta launch]]"]
 tags: [task]
 dateCreated: ${d(-3)}T09:00:00
 ---
@@ -209,7 +212,7 @@ status: open
 priority: normal
 due: ${d(-1)}
 contexts: [computer]
-projects: ["[[Website relaunch]]"]
+projects: ["[[Website relaunch]]", "[[Beta launch]]"]
 tags: [task]
 dateCreated: ${d(-5)}T10:00:00
 ---
@@ -232,6 +235,142 @@ priority: normal
 completedDate: ${d(-2)}
 tags: [task]
 dateCreated: ${d(-10)}T08:00:00
+---
+`,
+    'Plan/Year plan.md': `# Plan for ${Y}
+
+A hopeful plan. Dates start rough ("sometime in Q3") and get sharper as the year goes. Open the full **Timeline** from the ribbon to refine them.
+
+\`\`\`timeline
+project: Website relaunch
+year: ${Y}
+\`\`\`
+
+## Loose ideas
+
+Quick milestones can be typed straight into a block:
+
+\`\`\`timeline
+year: ${Y}
+- [x] ${Y}-01-15 Budget approved
+- [ ] ${Y}-Q2 Team offsite
+- [ ] ${Y}-09 Conference talk
+\`\`\`
+`,
+    'Plan/Website design.md': `---
+tags: [phase]
+project: "[[Website relaunch]]"
+start: ${Y}-01
+end: ${Y}-03-19
+---
+The bullets under Track are the steps of this phase. Start one with a date to place it.
+
+## Track
+
+- [x] ${Y}-01 Moodboard and references
+- [ ] ${Y}-02 Wireframes for key pages
+- [ ] Visual design round
+- [ ] [[Design freeze]]
+`,
+    'Plan/Website build.md': `---
+tags: [phase]
+project: "[[Website relaunch]]"
+start: ${Y}-04
+end: ${Y}-07
+---
+## Track
+
+- [ ] ${Y}-04 Set up the new site
+- [ ] ${Y}-05..${Y}-06 Move content over
+- [ ] [[Beta launch]]
+- [ ] Performance pass
+`,
+    'Plan/Website launch.md': `---
+tags: [phase]
+project: "[[Website relaunch]]"
+date: ${Y}-Q3
+---
+## Track
+
+- [ ] Press list
+- [ ] [[Launch campaign]]
+- [ ] [[Public launch]]
+`,
+    'Plan/Plan approved.md': `---
+tags: [milestone]
+project: "[[Website relaunch]]"
+date: ${d(-5)}
+status: reached
+---
+`,
+    'Plan/Design freeze.md': `---
+tags: [milestone]
+project: "[[Website relaunch]]"
+date: ${Y}-03-19
+---
+No more layout changes after this day.
+`,
+    'Plan/Beta launch.md': `---
+tags: [milestone]
+project: "[[Website relaunch]]"
+date: ${Y}-06
+---
+Sometime in June. Pick the day once the build is on track.
+`,
+    'Plan/Launch campaign.md': `---
+tags: [milestone]
+project: "[[Website relaunch]]"
+start: ${Y}-08
+end: ${Y}-08-31
+---
+Starts somewhere in August and runs to the end of the month.
+`,
+    'Plan/Public launch.md': `---
+tags: [milestone]
+project: "[[Website relaunch]]"
+date: ${Y}-Q3
+---
+`,
+    'Plan/Retrospective.md': `---
+tags: [milestone]
+project: "[[Website relaunch]]"
+---
+No date yet.
+`,
+    'Plan/Raised beds.md': `---
+tags: [phase]
+project: "[[Garden plan]]"
+start: ${Y}-03
+end: ${Y}-04
+---
+## Track
+
+- [ ] Order timber
+- [ ] ${Y}-03-27 Build weekend
+- [ ] Fill with soil
+`,
+    'Plan/Planting season.md': `---
+tags: [phase]
+project: "[[Garden plan]]"
+start: ${Y}-04-15
+end: ${Y}-06
+---
+`,
+    'Plan/Seeds ordered.md': `---
+tags: [milestone]
+project: "[[Garden plan]]"
+date: ${Y}-02-12
+---
+`,
+    'Plan/First harvest.md': `---
+tags: [milestone]
+project: "[[Garden plan]]"
+date: ${Y}-Q3
+---
+`,
+    'Plan/Summer party.md': `---
+tags: [milestone]
+project: "[[Garden plan]]"
 ---
 `,
     'Canvas/Project map.canvas': JSON.stringify(

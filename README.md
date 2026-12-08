@@ -54,8 +54,34 @@ npm run app
 | Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |
 | Safety | File recovery: earlier versions of every note (even deleted ones) with diff and restore |
 | Output & look | Export to PDF, CSS snippets (`.obsidian/snippets` works), Vim key bindings |
+| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps), milestones that start rough and get sharper, a "no date yet" tray, drag to reschedule, agenda view, and ` ```timeline ` blocks inside notes |
 | Daily notes & templates | Today / previous / next daily note, template insertion with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` |
 | Tasks | TaskNotes-compatible task notes: list, kanban and agenda views, natural-language quick add, reads `.obsidian/plugins/tasknotes/data.json` |
+
+## Timeline: plan rough, sharpen later
+
+Open it from the ribbon or with the command **Timeline: Open timeline**. It is built from ordinary notes:
+
+- **Milestone:** a note tagged `#milestone`. Tasks that have it as their project count toward its progress.
+- **Phase:** a note tagged `#phase`. The bullets in it (under a `## Track` heading if there is one) are the steps along the phase. Start a bullet with a date to place it, tick it to mark it done, or link a milestone note to tie that milestone to the phase.
+- **Project:** `project: "[[Some project]]"` on a milestone or phase puts it in that project's lane.
+
+Dates go in `date` (or `start` and `end` for a period) and can be as exact as you know them:
+
+| You write | It means |
+| --- | --- |
+| *(nothing)* | No date yet. It waits in the lane's tray until you drag it onto a month. |
+| `2027` | Sometime in 2027 |
+| `2027-H1` | First half of the year |
+| `2027-Q2` | Second quarter |
+| `2027-06` | June |
+| `2027-W24` | ISO week 24 |
+| `2027-06-17` | An exact day |
+| `start: 2027-06` and `end: 2027-06-30` | A period that starts sometime in June and ends on the 30th. Either end can be rough. |
+
+Rough dates are drawn as dashed bars, exact days as diamonds, and a period fades at whichever end is rough. Select anything to sharpen its date in the side panel, mark it reached, or tick off steps. If you also open the vault in Obsidian and want its date picker to stay happy, keep rough dates in a property called `when` instead of `date`; Cairn reads either.
+
+Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `project:`, `year:` (or `from:` and `months:`) and `view: agenda`; lines that start with `-` are quick milestones typed right in the block.
 
 ## Keyboard shortcuts
 

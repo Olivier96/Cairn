@@ -48,6 +48,8 @@ export interface Settings {
   enabledSnippets: string[] | null;
   dailyNotes: { folder: string; format: string; template: string };
   templates: { folder: string; dateFormat: string; timeFormat: string };
+  /** Timeline: which tags mark milestone and phase notes, and where new ones go. */
+  timeline: { milestoneTag: string; phaseTag: string; folder: string };
   graph: GraphSettings;
 }
 
@@ -91,6 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enabledSnippets: null,
   dailyNotes: { folder: '', format: 'YYYY-MM-DD', template: '' },
   templates: { folder: '', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' },
+  timeline: { milestoneTag: 'milestone', phaseTag: 'phase', folder: 'Milestones' },
   graph: { ...DEFAULT_GRAPH },
 };
 
@@ -176,7 +179,7 @@ export async function loadSettings(vault: Vault): Promise<{ settings: Settings; 
 
   const own = await vault.readJson<Partial<Settings>>('.cairn/settings.json');
   if (own) {
-    Object.assign(s, { ...own, dailyNotes: { ...s.dailyNotes, ...own.dailyNotes }, templates: { ...s.templates, ...own.templates }, graph: { ...s.graph, ...own.graph } });
+    Object.assign(s, { ...own, dailyNotes: { ...s.dailyNotes, ...own.dailyNotes }, templates: { ...s.templates, ...own.templates }, timeline: { ...s.timeline, ...own.timeline }, graph: { ...s.graph, ...own.graph } });
   }
   return { settings: s, imported };
 }
