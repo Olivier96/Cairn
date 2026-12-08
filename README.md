@@ -27,7 +27,15 @@ npm install
 npm run package:win
 ```
 
-That produces `release/Cairn-win32-x64/`. Copy the folder anywhere and run `Cairn.exe`; nothing gets installed. Use `package:mac` or `package:linux` for other systems. To keep Cairn's own config next to the app (e.g. on a USB stick), set the environment variable `CAIRN_USER_DATA` to a folder path.
+That produces `release/Cairn-win32-x64/`. Copy the folder anywhere and run `Cairn.exe`; nothing gets installed.
+
+Mermaid diagrams are an optional extra, because Mermaid is by far the biggest download (about 200 MB of packages). Without it, ` ```mermaid ` blocks show as plain code and everything else works. To include diagrams, run this once before `package:win` (and again after any later `npm install`, which removes it):
+
+```bash
+npm run diagrams
+```
+
+The GitHub build below always includes diagrams. Use `package:mac` or `package:linux` for other systems. To keep Cairn's own config next to the app (e.g. on a USB stick), set the environment variable `CAIRN_USER_DATA` to a folder path.
 
 No Node.js on your work computer? Push this project to a GitHub repository and run the **Build portable apps** workflow (Actions tab → Run workflow). It produces downloadable Windows, macOS and Linux folders plus the single HTML file.
 
@@ -48,7 +56,7 @@ npm run app
 | Graph | Global graph (Ctrl+G) and local graph, filters, color groups, forces, depth |
 | Canvas | `.canvas` (JSON Canvas) boards with text, note, link and group cards, connections, colors, undo |
 | Bases | `.base` files, ` ```base ` blocks and embeds: filters, formulas, table/cards/list views, sorting, grouping, summaries, editable cells |
-| Diagrams | Mermaid code blocks (flowcharts, sequence diagrams and more), following the app theme |
+| Diagrams | Mermaid code blocks (flowcharts, sequence diagrams and more), following the app theme. Optional: `npm run diagrams` |
 | Properties & tables | Typed property editor in Live Preview and reading view (dates, checkboxes, tags, lists; reads `.obsidian/types.json`), tables edited in place with row/column tools |
 | Search | `OR`, `-exclude`, `( )`, `"phrases"`, `/regex/`, `tag:` `path:` `file:` `content:` `line:` `block:` `section:` `task:` operators, `[property:value]`; vault-wide find & replace; ` ```query ` blocks |
 | Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |

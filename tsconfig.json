@@ -11,7 +11,8 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": []
+    "types": [],
+    "paths": { "mermaid": ["./node_modules/mermaid", "./src/features/mermaid-missing.ts"] }
   },
   "include": ["src"]
 }

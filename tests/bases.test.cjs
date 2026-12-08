@@ -1,4 +1,6 @@
 // Bases (.base files, ```base blocks, embeds) and Mermaid diagrams.
+const fs = require('fs');
+const path = require('path');
 const { playwright, openDemo, fileText, activePath, command, shot } = require('./helpers.cjs');
 
 const LIBRARY = `filters:
@@ -154,12 +156,24 @@ module.exports = async (t) => {
   });
   await page.waitForTimeout(2500);
   const lp = page.locator('.view-markdown:not([hidden]) .markdown-source-view');
+  const rd = page.locator('.view-markdown:not([hidden]) .markdown-reading-view');
+  if (!fs.existsSync(path.join(__dirname, '..', 'node_modules', 'mermaid', 'package.json'))) {
+    // Built without the optional mermaid package (`npm run diagrams` adds it).
+    console.log('    (mermaid not installed: checking the plain-code fallback instead)');
+    t.check('without mermaid, diagrams stay plain code in Live Preview', (await lp.locator('.mermaid-block').count()) === 0 && (await lp.locator('.cm-line', { hasText: 'sequenceDiagram' }).count()) === 1);
+    await page.evaluate(() => window.cairn.workspace.activeLeaf.view.setMode('reading'));
+    await page.waitForTimeout(1000);
+    t.check('without mermaid, diagrams stay plain code in reading view', (await rd.locator('.mermaid-block').count()) === 0 && (await rd.locator('pre code', { hasText: 'sequenceDiagram' }).count()) === 1);
+    await shot(page, 'mermaid-missing-reading');
+    t.check('no errors in the console', errors.length === 0, errors.join(' | '));
+    await browser.close();
+    return;
+  }
   t.check('mermaid flowchart + sequence render as SVG in Live Preview', (await lp.locator('.mermaid-block svg').count()) === 2, await lp.locator('.mermaid-block svg').count());
   t.check('invalid diagram shows an inline error', (await lp.locator('.mermaid-error').count()) === 1);
   await shot(page, 'mermaid-livepreview');
   await page.evaluate(() => window.cairn.workspace.activeLeaf.view.setMode('reading'));
   await page.waitForTimeout(2500);
-  const rd = page.locator('.view-markdown:not([hidden]) .markdown-reading-view');
   t.check('mermaid renders in reading view', (await rd.locator('.mermaid-block svg').count()) === 2 && (await rd.locator('.mermaid-error').count()) === 1);
   const before = await rd.locator('.mermaid-block svg').first().innerHTML();
   await shot(page, 'mermaid-reading-dark');

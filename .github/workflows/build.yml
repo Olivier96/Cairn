@@ -24,6 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run diagrams
       - run: npm run build
       - run: node scripts/package.mjs ${{ matrix.target }}
       - uses: actions/upload-artifact@v4

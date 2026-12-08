@@ -6,7 +6,14 @@ import './mermaid.css';
 /**
  * ```mermaid diagrams. Rendered locally to SVG with mermaid's strict security
  * level (labels sanitized, no click callbacks, no HTML injection).
+ *
+ * Mermaid is optional: it's installed with `npm run diagrams`. When it's
+ * missing, 'mermaid' resolves to mermaid-missing.ts (null) and diagrams stay
+ * plain code blocks.
  */
+
+/** False when the app was built without the mermaid package. */
+export const mermaidAvailable = mermaid != null;
 
 let initializedTheme: string | null = null;
 let counter = 0;
@@ -97,6 +104,10 @@ function rerenderAll(): void {
 }
 
 export function registerMermaid(): void {
+  if (!mermaidAvailable) {
+    console.info('Cairn: built without Mermaid; ```mermaid blocks show as code. Run `npm run diagrams` and rebuild to include it.');
+    return;
+  }
   registerCodeBlock('mermaid', (source, el) => renderMermaid(source, el));
   app.on('settings-changed', () => {
     if (initializedTheme && initializedTheme !== currentTheme()) {
