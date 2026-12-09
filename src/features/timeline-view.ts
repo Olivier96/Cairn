@@ -47,10 +47,11 @@ function seg<T extends string>(options: [T, string][], current: T, pick: (v: T) 
 }
 
 /** Inputs for one date at a chosen level of detail. */
-function whenEditor(w: When, choosePrecision: boolean, onChange: (w: When) => void): HTMLElement {
+/** `anchor`: when the precision changes, keep the start of the window (a period's From), its end (To) or its middle. */
+function whenEditor(w: When, choosePrecision: boolean, onChange: (w: When) => void, anchor: 'start' | 'end' | 'mid' = 'mid'): HTMLElement {
   const wrap = h('div', { class: 'tl-when-editor' });
   const { y, m } = parts(w.from);
-  const mid = Math.floor((w.from + w.to) / 2);
+  const mid = anchor === 'start' ? w.from : anchor === 'end' ? w.to : Math.floor((w.from + w.to) / 2);
   if (choosePrecision) {
     const options: [Precision, string][] = [['year', 'Year'], ['half', 'Half-year'], ['quarter', 'Quarter'], ['month', 'Month'], ['week', 'Week'], ['day', 'Day']];
     const sel = h('select', { class: 'dropdown', 'aria-label': 'How exact' }, ...options.map(([v, t]) => h('option', { value: v, selected: v === w.precision }, t)));
@@ -349,27 +350,32 @@ export class TimelineView extends View {
     if (item.type === 'phase' && item.endsAt) this.panel.appendChild(this.linkedWhen(item, section));
     else {
       const span = item.span;
-      const mode = span.kind === 'none' ? 'none' : span.kind === 'period' ? 'period' : span.start!.precision;
-      const setMode = (m: string) => {
-        if (m === mode) return;
-        if (m === 'none') return apply(NO_SPAN);
-        if (m === 'period') {
-          const s = span.start ?? windowOf('month', this.fallbackDay());
-          return apply(periodSpan(s, windowOf('day', s.precision === 'day' ? s.from + 7 : s.to)));
+      // A phase is a stretch of time, so it always gets From and To; a milestone is one date, rough or exact.
+      let when: HTMLElement;
+      if (item.type === 'phase') when = this.phaseWhen(item, apply, section);
+      else {
+        const mode = span.kind === 'none' ? 'none' : span.kind === 'period' ? 'period' : span.start!.precision;
+        const setMode = (m: string) => {
+          if (m === mode) return;
+          if (m === 'none') return apply(NO_SPAN);
+          if (m === 'period') {
+            const s = span.start ?? windowOf('month', this.fallbackDay());
+            return apply(periodSpan(s, windowOf('day', s.precision === 'day' ? s.from + 7 : s.to)));
+          }
+          apply(withPrecision(span, m as Precision, this.fallbackDay()));
+        };
+        when = section('When',
+          h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), isOverdue(item) ? ' · overdue' : ''),
+          seg<string>([['none', 'No date'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day'], ['period', 'Period']], mode, setMode, 'How exact'));
+        when.classList.add('tl-when');
+        if (span.kind === 'point' && span.start) {
+          when.appendChild(whenEditor(span.start, !['quarter', 'month', 'day'].includes(span.start.precision), (w) => apply(pointSpan(w))));
+        } else if (span.kind === 'period' && span.start && span.end) {
+          when.append(
+            h('div', { class: 'tl-period-row' }, h('span', null, 'From'), whenEditor(span.start, true, (w) => apply(periodSpan(w, span.end!)), 'start')),
+            h('div', { class: 'tl-period-row' }, h('span', null, 'To'), whenEditor(span.end, true, (w) => apply(periodSpan(span.start!, w)), 'end')),
+            h('div', { class: 'tl-panel-note' }, 'Either end can be rough. A rough start fades in; a rough end fades out.'));
         }
-        apply(withPrecision(span, m as Precision, this.fallbackDay()));
-      };
-      const when = section('When',
-        h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), isOverdue(item) ? ' · overdue' : ''),
-        seg<string>([['none', 'No date'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day'], ['period', 'Period']], mode, setMode, 'How exact'));
-      when.classList.add('tl-when');
-      if (span.kind === 'point' && span.start) {
-        when.appendChild(whenEditor(span.start, !['quarter', 'month', 'day'].includes(span.start.precision), (w) => apply(pointSpan(w))));
-      } else if (span.kind === 'period' && span.start && span.end) {
-        when.append(
-          h('div', { class: 'tl-period-row' }, h('span', null, 'From'), whenEditor(span.start, true, (w) => apply(periodSpan(w, span.end!)))),
-          h('div', { class: 'tl-period-row' }, h('span', null, 'To'), whenEditor(span.end, true, (w) => apply(periodSpan(span.start!, w)))),
-          h('div', { class: 'tl-panel-note' }, 'Either end can be rough. A rough start fades in; a rough end fades out.'));
       }
       const raw = h('input', { type: 'text', class: 'text-input tl-raw', value: spanToString(span), placeholder: 'e.g. 2027-Q2, 2027-06, 2027-06-17', spellcheck: false, 'aria-label': 'Date as written in the note' });
       const commitRaw = () => {
@@ -416,6 +422,29 @@ export class TimelineView extends View {
       h('button', { class: 'btn btn-small', type: 'button', onclick: () => new QuickAddModal(` +[[${app.vault.linkText(m.file)}]]`).open() }, icon('Plus', 13), 'Add task')));
   }
 
+  /** The When section of a phase: where it starts and where it ends, each as rough or exact as you know it. */
+  private phaseWhen(p: Phase, apply: (span: Span) => void, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): HTMLElement {
+    const span = p.span;
+    const s = span.kind === 'none' ? null : span.start!;
+    const e = span.kind === 'none' ? null : span.kind === 'period' && span.end ? span.end : span.start!;
+    const join = (a: When, b: When) => (a.precision === b.precision && a.from === b.from ? pointSpan(a) : periodSpan(a, b));
+    const summary = span.kind === 'none' ? 'No dates yet' : span.kind === 'point' ? `During ${formatSpan(span)}` : formatSpan(span);
+    const when = section('When', h('div', { class: 'tl-when-text' }, summary));
+    when.classList.add('tl-when');
+    const row = (edge: 'start' | 'end') => {
+      const w = edge === 'start' ? s : e;
+      const set = (nw: When) => apply(edge === 'start' ? join(nw, e ?? nw) : join(s ?? nw, nw));
+      return h('div', { class: 'tl-period-row', dataset: { edge } }, h('span', null, edge === 'start' ? 'From' : 'To'),
+        w
+          ? whenEditor(w, true, set, edge)
+          : h('button', { class: 'btn btn-small', type: 'button', onclick: () => set(windowOf('month', this.fallbackDay())) }, edge === 'start' ? 'Set a start' : 'Set an end'));
+    };
+    when.append(row('start'), row('end'),
+      h('div', { class: 'tl-panel-note' }, 'Either end can be rough ("sometime in June") or an exact day. You can also drag the ends of the bar, or pick a milestone under Ends at.'));
+    if (span.kind !== 'none') when.appendChild(h('button', { class: 'tl-link tl-clear-dates', type: 'button', onclick: () => apply(NO_SPAN) }, 'Clear dates'));
+    return when;
+  }
+
   /** The When section of a phase that ends at a milestone: its own start, and the milestone as its end. */
   private linkedWhen(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): HTMLElement {
     const m = this.data.byPath.get(p.endsAt!) as Milestone;
@@ -426,7 +455,7 @@ export class TimelineView extends View {
     when.append(
       h('div', { class: 'tl-period-row' }, h('span', null, 'From'),
         start
-          ? whenEditor(start, true, (w) => apply(pointSpan(w)))
+          ? whenEditor(start, true, (w) => apply(pointSpan(w)), 'start')
           : h('button', { class: 'btn btn-small', type: 'button', onclick: () => apply(pointSpan(windowOf('month', this.fallbackDay()))) }, 'Add a start')),
       h('div', { class: 'tl-period-row' }, h('span', null, 'To'),
         h('button', { class: 'tl-link tl-ends-at', type: 'button', title: 'Show this milestone', onclick: () => this.select(m.path) },
@@ -498,6 +527,9 @@ class NewItemModal extends Modal {
     const projects = h('datalist', { id: listId }, ...data.lanes.filter((l) => l.key).map((l) => h('option', { value: l.name })));
     const phase = h('select', { class: 'dropdown', 'aria-label': 'Phase' });
     const when = h('input', { type: 'text', class: 'text-input', value: init.when ?? '', placeholder: 'Leave empty, or 2027-Q2, 2027-06, 2027-06-17, 2027-06..2027-06-30', spellcheck: false, 'aria-label': 'When' });
+    const until = h('input', { type: 'text', class: 'text-input', placeholder: 'Leave empty, or 2027-06, 2027-06-30', spellcheck: false, 'aria-label': 'To' });
+    const whenLabel = h('span', null, 'When');
+    const untilRow = h('label', { class: 'tl-form-row' }, h('span', null, 'To'), until);
     const preview = h('div', { class: 'tl-panel-note' });
     const phaseRow = h('label', { class: 'tl-form-row' }, h('span', null, 'Phase'), phase);
     const fillPhases = () => {
@@ -509,10 +541,19 @@ class NewItemModal extends Modal {
         phase.appendChild(h('option', { value: p.path, selected: p.path === init.phasePath }, p.title));
       }
     };
-    const readSpan = () => parseSpanText(when.value);
+    const readSpan = (): Span => {
+      const from = parseSpanText(when.value);
+      if (type === 'milestone' || !until.value.trim() || from.invalid || from.kind === 'period') return from;
+      const to = parseSpanText(until.value);
+      if (to.invalid || to.kind !== 'point' || !to.start) return to.invalid ? to : from;
+      return from.start ? periodSpan(from.start, to.start) : to;
+    };
     const update = () => {
       heading.textContent = type === 'milestone' ? 'New milestone' : 'New phase';
       phaseRow.hidden = type !== 'milestone';
+      untilRow.hidden = type !== 'phase';
+      whenLabel.textContent = type === 'phase' ? 'From' : 'When';
+      when.placeholder = type === 'phase' ? 'Leave empty, or 2027-03, 2027-03-15, 2027-Q2' : 'Leave empty, or 2027-Q2, 2027-06, 2027-06-17, 2027-06..2027-06-30';
       const s = readSpan();
       preview.textContent = s.invalid ? `Couldn't read "${s.invalid}".` : s.kind === 'none' ? 'No date yet. You can sharpen it later.' : formatSpan(s);
       preview.classList.toggle('is-warning', !!s.invalid);
@@ -530,7 +571,7 @@ class NewItemModal extends Modal {
         notice(`Couldn't create it: ${e}`);
       }
     };
-    for (const input of [title, project, when]) {
+    for (const input of [title, project, when, until]) {
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) {
           e.preventDefault();
@@ -540,13 +581,15 @@ class NewItemModal extends Modal {
     }
     project.addEventListener('input', fillPhases);
     when.addEventListener('input', update);
+    until.addEventListener('input', update);
     this.content.append(
       heading,
       seg<'milestone' | 'phase'>([['milestone', 'Milestone'], ['phase', 'Phase']], type, (v) => { type = v; this.content.querySelectorAll('.tl-switch button').forEach((b, i) => b.classList.toggle('is-active', (i === 0) === (v === 'milestone'))); update(); }, 'Kind'),
       h('label', { class: 'tl-form-row' }, h('span', null, 'Name'), title),
       h('label', { class: 'tl-form-row' }, h('span', null, 'Project'), project, projects),
       phaseRow,
-      h('label', { class: 'tl-form-row' }, h('span', null, 'When'), when),
+      h('label', { class: 'tl-form-row' }, whenLabel, when),
+      untilRow,
       preview,
       h('div', { class: 'modal-buttons' },
         h('button', { class: 'btn', type: 'button', onclick: () => this.close() }, 'Cancel'),

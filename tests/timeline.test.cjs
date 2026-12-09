@@ -184,6 +184,37 @@ module.exports = async (t) => {
   const created = (await fileText(page, 'Milestones/Created one.md')) ?? '';
   t.check('a new milestone becomes a note with tag, project and date', /tags: \[milestone\]/.test(created) && created.includes('project: "[[Apollo]]"') && /date: 2031-11/.test(created) && (await page.locator('.tl-ms[data-path="Milestones/Created one.md"]').count()) === 1, created);
 
+  await page.locator('.tl-toolbar button', { hasText: 'New' }).click();
+  await page.locator('.menu-item', { hasText: 'New phase' }).click();
+  await page.locator('.tl-new-modal input[aria-label="Name"]').fill('Testing phase');
+  await page.locator('.tl-new-modal input[aria-label="Project"]').fill('Apollo');
+  await page.locator('.tl-new-modal input[aria-label="When"]').fill('2031-09');
+  await page.locator('.tl-new-modal input[aria-label="To"]').fill('2031-10-15');
+  t.check('a new phase asks for a start and an end', (await page.locator('.tl-new-modal .tl-panel-note').innerText()).includes('Oct 15'));
+  await page.locator('.tl-new-modal button', { hasText: 'Create' }).click();
+  await settle();
+  const newPhase = (await fileText(page, 'Milestones/Testing phase.md')) ?? '';
+  t.check('…and saves them as start and end', /tags: \[phase\]/.test(newPhase) && /start: 2031-09\n/.test(newPhase) && /end: 2031-10-15\n/.test(newPhase), newPhase);
+
+  await page.evaluate(() => window.cairn.vault.create('TL/Loose phase.md', '---\ntags: [phase]\nproject: "[[Apollo]]"\n---\n'));
+  await settle();
+  await lane.locator('.tl-chip', { hasText: 'Loose phase' }).click();
+  await settle();
+  t.check('a phase without dates offers a start and an end', (await panel.locator('.tl-period-row button', { hasText: 'Set a start' }).count()) === 1 && (await panel.locator('.tl-period-row button', { hasText: 'Set an end' }).count()) === 1);
+  await panel.locator('.tl-period-row button', { hasText: 'Set a start' }).click();
+  await settle();
+  t.check('"Set a start" gives it a month', /date: 2031-\d\d\n/.test(await fm('TL/Loose phase.md')) && (await panel.locator('.tl-period-row[data-edge="end"] select').count()) === 1, await fm('TL/Loose phase.md'));
+  await panel.locator('.tl-period-row[data-edge="end"] select[aria-label="How exact"]').selectOption('day');
+  await settle();
+  const loose = await fm('TL/Loose phase.md');
+  const lastDay = (ym) => new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  const startMonth = /start: (2031-\d\d)\n/.exec(loose)?.[1] ?? '';
+  t.check('making the end exact puts it on the last day of that month', !!startMonth && new RegExp(`end: ${startMonth}-${lastDay(startMonth)}\\n`).test(loose) && !/date:/.test(loose), loose);
+  await panel.locator('.tl-period-row[data-edge="start"] select[aria-label="How exact"]').selectOption('day');
+  await settle();
+  t.check('making the start exact puts it on the first day', new RegExp(`start: ${startMonth}-01\\n`).test(await fm('TL/Loose phase.md')), await fm('TL/Loose phase.md'));
+  await shot(page, 'timeline-phase-from-to');
+
   await page.locator('.tl-toolbar .tl-switch button', { hasText: 'Agenda' }).click();
   await settle();
   const agenda = page.locator('.view-timeline:not([hidden]) .tl-agenda');
@@ -212,7 +243,7 @@ module.exports = async (t) => {
   });
   await page.waitForTimeout(1200);
   const embed = page.locator('.view-markdown:not([hidden]) .markdown-reading-view .tl-embed');
-  t.check('a timeline block in a note shows that project and typed-in milestones', (await embed.locator('.tl-lane').count()) === 2 && (await embed.locator('.tl-ms', { hasText: 'Typed inline' }).count()) === 1 && (await embed.locator('.tl-phase').count()) === 1);
+  t.check('a timeline block in a note shows that project and typed-in milestones', (await embed.locator('.tl-lane').count()) === 2 && (await embed.locator('.tl-ms', { hasText: 'Typed inline' }).count()) === 1 && (await embed.locator('.tl-phase', { hasText: 'Design phase' }).count()) === 1);
   await shot(page, 'timeline-embed');
 
   t.check('no errors in the console', errors.length === 0, errors.join(' | '));
