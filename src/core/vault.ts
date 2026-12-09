@@ -350,7 +350,7 @@ export class Vault extends Emitter {
     const prev = this.content.get(path);
     if (prev === text && this.files.has(path)) return;
     // Lets file recovery keep the version that's about to be replaced.
-    if (prev != null) this.emit('before-change', path, prev);
+    if (prev != null) this.emit('before-change', path, prev, origin);
     await this.fs.write(path, text);
     let file = this.files.get(path);
     const isNew = !file;

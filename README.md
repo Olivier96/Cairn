@@ -62,7 +62,7 @@ npm run app
 | Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |
 | Safety | File recovery: earlier versions of every note (even deleted ones) with diff and restore |
 | Output & look | Export to PDF, CSS snippets (`.obsidian/snippets` works), Vim key bindings |
-| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps) that can end at a milestone, milestones that start rough and get sharper, drag to move or stretch, a "no date yet" tray you drag onto the lanes or Agenda months, and ` ```timeline ` blocks inside notes |
+| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps) that can end at a milestone, milestones that start rough and get sharper, drag to move or stretch, phases that wait for each other (`after:`) and push what comes after, "next up" countdowns and phase states (finished, in progress, running late), undo for every change, a "no date yet" tray you drag onto the lanes or Agenda months, and ` ```timeline ` blocks inside notes |
 | Daily notes & templates | Today / previous / next daily note, template insertion with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` |
 | Tasks | TaskNotes-compatible task notes: list, kanban and agenda views, natural-language quick add, reads `.obsidian/plugins/tasknotes/data.json` |
 
@@ -73,6 +73,7 @@ Open it from the ribbon or with the command **Timeline: Open timeline**. It is b
 - **Milestone:** a moment you tick off, like "Beta live": a note tagged `#milestone`. A rough date or a period on a milestone means you're not sure *when* yet, not that it takes that long. Tasks that have it as their project count toward its progress.
 - **Phase:** a stretch of work you're in, like "Build": a note tagged `#phase`. The bullets in it (under a `## Track` heading if there is one) are the steps along the phase. Start a bullet with a date to place it, tick it to mark it done, or link a milestone note to tie that milestone to the phase.
 - **A phase can end at a milestone:** write `end: "[[Beta live]]"`, pick the milestone under **Ends at** in the side panel, or drag the end of the bar onto the milestone. The phase then ends whenever that milestone is: move the milestone and the bar stretches with it; move the phase and the milestone comes along.
+- **A phase can wait for another:** write `after: "[[Design]]"` (or a list, `after: ["[[Design]]", "[[Sign-off]]"]`), pick it under **Starts after** in the side panel, or drag the start of the bar onto the end of a phase or onto a milestone. It then can't start before that phase is finished (or that milestone is reached). If the one it waits for slips, it is pushed later, and so is whatever waits for it, keeping their lengths. A phase with `after:` but no start of its own simply starts right after it. Dependencies are drawn as arrows between the bars; one that has been broken by hand shows in red, with a button in the panel to fix it.
 - **Project:** `project: "[[Some project]]"` on a milestone or phase puts it in that project's lane.
 
 Dates go in `date` (or `start` and `end` for a period) and can be as exact as you know them:
@@ -91,6 +92,10 @@ Dates go in `date` (or `start` and `end` for a period) and can be as exact as yo
 Rough dates are drawn as dashed bars, exact days as diamonds, and a period fades at whichever end is rough. Select anything to sharpen its date in the side panel, mark it reached, or tick off steps. A phase gets a **From** and a **To** there (and in the New phase form), each as rough or exact as you know it. To add to a project, click the **+** next to its name and pick milestone or phase.
 
 On the lanes you can drag a bar or milestone to move it, or drag either end of a bar to stretch it. An exact end snaps to whole weeks in the Year and Half views and to days in the Quarter view; a rough end stays rough and moves a month (or quarter, or week) at a time. Double-click an end to switch it between rough and exact. Items with no date yet can be dragged from the lane's tray onto the lane, or in the Agenda onto a month (or a quarter heading for "sometime that quarter"). Empty months show up there as faint slots for this. If you also open the vault in Obsidian and want its date picker to stay happy, keep rough dates in a property called `when` instead of `date`; Cairn reads either.
+
+The toolbar shows what's **next up** (the next milestone, with a countdown like "in 9 days") and how many items are running late; click either to jump to it. The next milestone in each lane is marked, and late milestones say how late they are. Phases show their state: **finished** (end milestone reached or all steps ticked), **in progress**, **not started**, or **running late** (its end has passed with steps still open). The Agenda lists the same countdowns.
+
+Every change made in the timeline (moving, stretching, linking, editing in the panel, ticking steps) can be undone with **Ctrl+Z** and redone with **Ctrl+Shift+Z** (or the arrows in the toolbar), including everything a change pushed along with it. If a note was edited elsewhere in the meantime, Cairn won't overwrite it and tells you which note changed. Adding new milestones or phases isn't part of undo; delete the note to remove one.
 
 Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `project:`, `year:` (or `from:` and `months:`) and `view: agenda`; lines that start with `-` are quick milestones typed right in the block.
 
@@ -111,6 +116,7 @@ Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `pr
 | Ctrl+click | Open link in new tab |
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+\\ | Split right |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo in the timeline |
 
 (Cmd instead of Ctrl on macOS.)
 

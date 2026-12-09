@@ -277,9 +277,12 @@ The bullets under Track are the steps of this phase. Start one with a date to pl
     'Plan/Website build.md': `---
 tags: [phase]
 project: "[[Website relaunch]]"
+after: "[[Website design]]"
 start: ${Y}-04
 end: ${Y}-07
 ---
+This phase waits for Website design: \`after: "[[Website design]]"\`. If the design runs late, the build is pushed along with it.
+
 ## Track
 
 - [ ] ${Y}-04 Set up the new site

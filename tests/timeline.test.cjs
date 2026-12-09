@@ -243,6 +243,143 @@ module.exports = async (t) => {
   await dragInAgenda(agenda.locator('.tl-agenda-row.is-draggable', { hasText: 'Retrospective' }), agenda.locator('.tl-agenda-quarter', { hasText: 'Q4 2031' }));
   t.check('dropping one on a quarter makes it "sometime that quarter"', /date: 2031-Q4\n/.test(await fm('Plan/Retrospective.md')), await fm('Plan/Retrospective.md'));
 
+  // ---------------------------------------------------------------- around today: next up, phase states, waiting, undo
+  const D = await page.evaluate(() => {
+    const iso = (n) => {
+      const d = new Date();
+      d.setDate(d.getDate() + n);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const out = {};
+    for (const n of [-60, -40, -30, -20, -12, -5, -3, -2, 5, 9, 20, 21, 30, 35, 36, 40, 50, 51, 60, 65, 66, 70, 85]) out[n] = iso(n);
+    return out;
+  });
+  await page.evaluate(async (D) => {
+    const v = window.cairn.vault;
+    await v.create('TL/Zeus.md', '# Zeus\n');
+    const note = (name, tag, body, text = '') => v.create(`TL/${name}.md`, `---\ntags: [${tag}]\nproject: "[[Zeus]]"\n${body}---\n${text}`);
+    await note('Z late', 'milestone', `date: ${D[-12]}\n`);
+    await note('Z next', 'milestone', `date: ${D[9]}\n`);
+    await note('Z later', 'milestone', `date: ${D[40]}\n`);
+    await note('Z done', 'milestone', `date: ${D[-30]}\nstatus: reached\n`);
+    await note('Z finished', 'phase', `start: ${D[-60]}\nend: ${D[-20]}\n`, '\n- [x] All of it\n');
+    await note('Z overrun', 'phase', `start: ${D[-40]}\nend: ${D[-3]}\n`, '\n- [x] Most of it\n- [ ] The last bit\n');
+    await note('Z current', 'phase', `start: ${D[-5]}\nend: ${D[20]}\n`);
+    await note('Z planned', 'phase', `start: ${D[30]}\nend: ${D[60]}\n`);
+    await note('Z build', 'phase', `after: "[[Z current]]"\nstart: ${D[21]}\nend: ${D[50]}\n`);
+    await note('Z launch', 'phase', `after: "[[Z build]]"\nend: ${D[70]}\n`);
+    const t = new Date();
+    await window.cairn.workspace.activeLeaf.view.setState({ type: 'timeline', state: { mode: 'lanes', year: t.getFullYear(), month: t.getMonth() - 3, months: 12 } });
+  }, D);
+  const busy = () => page.waitForTimeout(900);
+  await busy();
+  const zeus = page.locator('.view-timeline:not([hidden]) .tl-lane[data-lane="TL/Zeus.md"]');
+  const zp = (name) => zeus.locator(`.tl-phase[data-path="TL/${name}.md"]`);
+  const zm = (name) => zeus.locator(`.tl-ms[data-path="TL/${name}.md"]`);
+  const states = {};
+  for (const n of ['Z finished', 'Z overrun', 'Z current', 'Z planned']) states[n] = await zp(n).getAttribute('data-state');
+  t.check('phases show whether they are finished, in progress, not started or running late', states['Z finished'] === 'done' && states['Z current'] === 'current' && states['Z planned'] === 'planned' && states['Z overrun'] === 'late' && (await zp('Z overrun').getAttribute('class')).includes('is-overdue'), JSON.stringify(states));
+  t.check('the next milestone up in a project says how far off it is', (await zm('Z next').getAttribute('class')).includes('is-next') && (await zm('Z next').locator('.tl-ms-rel').innerText()) === 'in 9 days', await zm('Z next').innerText());
+  t.check('a late milestone says how late it is; others just show their date', (await zm('Z late').locator('.tl-ms-rel').innerText()) === '12 days late' && (await zm('Z later').locator('.tl-ms-rel').count()) === 0 && (await zm('Z done').locator('.tl-ms-rel').count()) === 0);
+  const chip = page.locator('.view-timeline:not([hidden]) .tl-next');
+  t.check('the toolbar shows what is next up, and how many are late', (await chip.count()) === 1 && (await chip.innerText()).startsWith('Next up') && /\d+ late/.test(await page.locator('.view-timeline:not([hidden]) .tl-late').innerText()));
+  const chipName = await chip.locator('b').innerText();
+  await chip.click();
+  await settle();
+  t.check('clicking it selects that milestone', (await panel.locator('.tl-panel-title').innerText()) === chipName, chipName);
+  await zm('Z next').click();
+  await settle();
+  t.check('the panel counts down to a milestone', (await panel.locator('.tl-when-text').innerText()).includes('in 9 days'), await panel.locator('.tl-when-text').innerText());
+  await zp('Z current').click();
+  await settle();
+  const status = await panel.locator('.tl-phase-status').innerText();
+  t.check('the panel says where a phase stands', status.startsWith('In progress') && status.includes('ends in 3 weeks'), status);
+
+  const dep = (a, b) => page.locator(`.view-timeline:not([hidden]) .tl-deps path[data-from="TL/${a}.md"][data-to="TL/${b}.md"]`);
+  t.check('a line runs from what a phase waits for to its start', (await dep('Z current', 'Z build').count()) === 1 && (await dep('Z build', 'Z launch').count()) === 1);
+  const dayN = (s) => Math.round(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5);
+  const launch = await page.evaluate(() => {
+    const p = window.cairn.workspace.activeLeaf.view.data.byPath.get('TL/Z launch.md');
+    return { derived: p.startDerived, from: p.span.from, to: p.span.to };
+  });
+  t.check('without a start of its own, a phase starts right after what it waits for', launch.derived && launch.from === dayN(D[51]) && launch.to === dayN(D[70]), JSON.stringify(launch));
+  await shot(page, 'timeline-today');
+  await zp('Z build').click();
+  await settle();
+  const afterSec = panel.locator('.tl-after');
+  t.check('the panel lists what a phase waits for', (await afterSec.locator('.tl-after-row').innerText()).includes('Z current') && (await afterSec.locator('.tl-panel-note').innerText()).includes("can't start before Z current"), await afterSec.innerText());
+
+  // Moving Z current later pushes Z build, and Z launch after it.
+  await zp('Z current').click();
+  await settle();
+  const endInput = panel.locator('.tl-period-row[data-edge="end"] input[type="date"]');
+  await endInput.fill(D[35]);
+  await endInput.dispatchEvent('change');
+  await busy();
+  const build = await fm('TL/Z build.md');
+  t.check('moving a phase later pushes what waits for it, keeping its length', build.includes(`start: ${D[36]}\n`) && build.includes(`end: ${D[65]}\n`), build);
+  const launchFm = await fm('TL/Z launch.md');
+  t.check('…and what waits for that, all the way down', launchFm.includes(`end: ${D[85]}\n`) && !/start:/.test(launchFm), launchFm);
+  t.check('a note says what else moved', (await page.locator('.notice').allInnerTexts()).some((n) => n.includes('Also moved') && n.includes('Z build')), (await page.locator('.notice').allInnerTexts()).join(' | '));
+
+  // Undo and redo.
+  t.check('the undo button names the last change', ((await page.locator('.view-timeline:not([hidden]) .tl-undo').getAttribute('title')) ?? '').includes('Change the date of "Z current"'));
+  await page.locator('.view-timeline:not([hidden]) .tl-range').click();
+  await page.keyboard.press('Control+z');
+  await busy();
+  t.check('Ctrl+Z undoes the whole change in one step', (await fm('TL/Z current.md')).includes(`end: ${D[20]}\n`) && (await fm('TL/Z build.md')).includes(`start: ${D[21]}\n`) && (await fm('TL/Z launch.md')).includes(`end: ${D[70]}\n`), `${await fm('TL/Z build.md')} / ${await fm('TL/Z launch.md')}`);
+  await page.keyboard.press('Control+Shift+z');
+  await busy();
+  t.check('Ctrl+Shift+Z redoes it', (await fm('TL/Z current.md')).includes(`end: ${D[35]}\n`) && (await fm('TL/Z build.md')).includes(`start: ${D[36]}\n`) && (await fm('TL/Z launch.md')).includes(`end: ${D[85]}\n`));
+  await page.evaluate(async () => {
+    const v = window.cairn.vault;
+    await v.write('TL/Z build.md', `${await v.read('TL/Z build.md')}\nEdited by hand.\n`);
+  });
+  await page.locator('.view-timeline:not([hidden]) .tl-undo').click();
+  await busy();
+  t.check('undo leaves alone a note that was edited since', (await fm('TL/Z current.md')).includes(`end: ${D[35]}\n`) && (await fileText(page, 'TL/Z build.md')).includes('Edited by hand.') && (await page.locator('.notice').allInnerTexts()).some((n) => n.includes('changed since')), (await page.locator('.notice').allInnerTexts()).join(' | '));
+
+  // A start that was typed too early by hand: marked, and fixable.
+  await page.evaluate(async (D) => {
+    const v = window.cairn.vault;
+    await v.write('TL/Z build.md', (await v.read('TL/Z build.md')).replace(/start: .*\n/, `start: ${D[5]}\n`));
+  }, D);
+  await busy();
+  t.check('a phase that starts too early is marked, with a red line', (await zp('Z build').getAttribute('class')).includes('has-conflict') && ((await dep('Z current', 'Z build').getAttribute('class')) ?? '').includes('is-conflict'));
+  await zp('Z build').click();
+  await settle();
+  t.check('the panel says so and offers to fix it', (await panel.locator('.tl-after-conflict').count()) === 1 && (await panel.locator('.tl-after-fix').count()) === 1);
+  await panel.locator('.tl-after-fix').click();
+  await busy();
+  t.check('…which moves it to start right after', (await fm('TL/Z build.md')).includes(`start: ${D[36]}\n`), await fm('TL/Z build.md'));
+
+  // Picking what a phase waits for in the panel.
+  await zp('Z planned').click();
+  await settle();
+  await panel.locator('select[aria-label="Starts after"]').selectOption('TL/Z later.md');
+  await busy();
+  const planned = await fm('TL/Z planned.md');
+  t.check('picking what a phase waits for moves it after that if needed, keeping its length', /after: ["']\[\[Z later\]\]["']/.test(planned) && planned.includes(`start: ${D[40]}\n`) && planned.includes(`end: ${D[70]}\n`), planned);
+  t.check('…and says why it moved', (await page.locator('.notice').allInnerTexts()).some((n) => n.includes("can't start before Z later")));
+  await page.locator('.view-timeline:not([hidden]) .tl-after-remove').click();
+  await busy();
+  t.check('the × stops it waiting', !/after:/.test(await fm('TL/Z planned.md')) && (await dep('Z later', 'Z planned').count()) === 0, await fm('TL/Z planned.md'));
+
+  // Dropping a phase's start on the end of another.
+  const cur = await zp('Z current').boundingBox();
+  const over = await zp('Z overrun').boundingBox();
+  await drag(cur.x + 2, cur.y + cur.height / 2, over.x + over.width);
+  await busy();
+  const current = await fm('TL/Z current.md');
+  t.check('dropping a phase\'s start on the end of another makes it wait for that', /after: ["']\[\[Z overrun\]\]["']/.test(current) && current.includes(`start: ${D[-2]}\n`), current);
+
+  await page.locator('.view-timeline:not([hidden]) .tl-toolbar .tl-switch button', { hasText: 'Agenda' }).click();
+  await settle();
+  const zrow = (name) => page.locator(`.view-timeline:not([hidden]) .tl-agenda-row[data-path="TL/${name}.md"]`);
+  t.check('the agenda marks the next one up and the late ones', (await zrow('Z next').locator('.tl-agenda-rel').innerText()) === 'Next up · in 9 days' && (await zrow('Z late').locator('.tl-agenda-rel').innerText()) === '12 days late');
+  t.check('the agenda says what a phase waits for', (await zrow('Z build').locator('.tl-agenda-sub').innerText()).includes('after Z current'));
+  await shot(page, 'timeline-today-agenda');
+
   await page.evaluate(async () => {
     const f = await window.cairn.vault.create('TL/Embed.md', '# Embed\n\n```timeline\nproject: Apollo\nyear: 2031\n- [ ] 2031-Q4 Typed inline\n```\n\nAfter.\n');
     await window.cairn.workspace.openFile(f.path, { newTab: true });

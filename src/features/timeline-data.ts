@@ -4,13 +4,14 @@ import type { TFile } from '../core/vault';
 import type { FileMeta } from '../core/parse';
 import { parseLinkText, splitFrontmatter } from '../core/parse';
 import { tasks, projectLink } from './tasks';
-import { NO_SPAN, Span, When, endWhenOf, periodSpan, pointSpan, shiftSpan, spanFromProps, splitLeadingDate, whenToString } from './timeline-dates';
+import { NO_SPAN, Span, When, endWhenOf, periodSpan, pointSpan, shiftSpan, spanFromProps, splitLeadingDate, whenToString, windowOf } from './timeline-dates';
 
 /**
  * The timeline is built from ordinary notes:
  *  - a milestone is a note tagged #milestone (or with `type: milestone`)
  *  - a phase is a note tagged #phase; the bullets in it are the steps along its track
  *  - `project: "[[Some project]]"` puts either of them in that project's lane
+ *  - `after: "[[Design]]"` on a phase: it can't start before Design is done
  */
 
 export interface TimelineSettings {
@@ -66,6 +67,23 @@ export interface Phase extends ItemBase {
   stepsDone: number;
   /** The milestone this phase ends at (`end: "[[Beta live]]"`): its end follows that milestone's date. */
   endsAt: string | null;
+  /** That milestone has been reached. */
+  endReached: boolean;
+  /** What this phase waits for (`after: "[[Design]]"`): the phases and milestones it can't start before. */
+  after: string[];
+  /** `after` links that don't lead to a milestone or phase. */
+  afterBroken: string[];
+  /** It waits for something that (in the end) waits for it, so its `after` is ignored. */
+  afterCycle: boolean;
+  /** The first day it may start, set by what it waits for, and the item that sets it. */
+  earliest: number | null;
+  earliestBy: string | null;
+  /** No start date of its own: it starts right after what it waits for. */
+  startDerived: boolean;
+  /** Its end as written (or its milestone's), for a phase whose start is derived. */
+  ownEnd: When | null;
+  /** It starts before what it waits for is done, or ends before it can start. */
+  conflict: boolean;
 }
 
 export type TimelineItem = Milestone | Phase;
@@ -113,6 +131,51 @@ function linkValue(value: unknown): string | null {
   if (typeof v !== 'string') return null;
   const m = /^\s*\[\[([^\]]+)\]\]\s*$/.exec(v);
   return m ? parseLinkText(m[1]).link || null : null;
+}
+
+/**
+ * Every link in a property: `"[[Design]]"`, a list of them, or a bare note name.
+ * (YAML reads an unquoted `[[Design]]` as a list inside a list.)
+ */
+function linkValues(value: unknown): string[] {
+  const out: string[] = [];
+  const visit = (v: unknown): void => {
+    if (typeof v === 'string') {
+      const m = /^\s*\[\[([^\]]+)\]\]\s*$/.exec(v);
+      const link = parseLinkText(m ? m[1] : v.trim()).link;
+      if (link && !out.includes(link)) out.push(link);
+    } else if (Array.isArray(v)) v.forEach(visit);
+  };
+  visit(value);
+  return out;
+}
+
+/** The last date of a span: the end of a period, or the date itself. */
+function lastWhen(span: Span): When | null {
+  if (span.kind === 'none' || !span.start) return null;
+  return span.kind === 'period' && span.end ? span.end : span.start;
+}
+
+/**
+ * The first day something that waits for `x` may start: the day after a phase's
+ * exact end, the day of an exact milestone. A rough end ("sometime in March")
+ * lets it start in that same window, so rough plans don't get pushed around.
+ */
+export function limitOf(x: TimelineItem): { day: number; when: When } | null {
+  const e = x.type === 'milestone' ? endWhenOf(x.span) : lastWhen(x.span);
+  if (!e) return null;
+  if (e.precision !== 'day') return { day: e.from, when: e };
+  const day = x.type === 'phase' ? e.to + 1 : e.from;
+  return { day, when: windowOf('day', day) };
+}
+
+/** Does `a` wait for `b`, directly or through what it waits for? */
+export function waitsFor(data: TimelineData, a: string, b: string, seen = new Set<string>()): boolean {
+  if (seen.has(a)) return false;
+  seen.add(a);
+  const item = data.byPath.get(a);
+  if (item?.type !== 'phase') return false;
+  return item.after.some((x) => x === b || waitsFor(data, x, b, seen));
 }
 
 /** The phase's own start, without the end it takes from a milestone. */
@@ -179,6 +242,7 @@ export function collectTimeline(): TimelineData {
   const phases: Phase[] = [];
   const byPath = new Map<string, TimelineItem>();
   const endLinks = new Map<Phase, string>();
+  const afterLinks = new Map<Phase, { links: string[]; ownStart: boolean }>();
 
   for (const [path, meta] of app.vault.meta) {
     const fm = (meta.frontmatter ?? {}) as Record<string, unknown>;
@@ -201,8 +265,18 @@ export function collectTimeline(): TimelineData {
       byPath.set(path, m);
     } else {
       const steps = parseSteps(path, app.vault.content.get(path) ?? '', meta);
-      const p: Phase = { ...base, type: 'phase', steps, stepsDone: 0, endsAt: null };
+      const p: Phase = {
+        ...base, type: 'phase', steps, stepsDone: 0, endsAt: null, endReached: false,
+        after: [], afterBroken: [], afterCycle: false, earliest: null, earliestBy: null, startDerived: false, ownEnd: null, conflict: false,
+      };
       if (endLink) endLinks.set(p, endLink);
+      const after = linkValues(fm.after);
+      if (after.length) {
+        // Without a start of its own (only an end, or nothing), it starts right after what it waits for.
+        const filled = (v: unknown) => v != null && v !== '';
+        const ownStart = filled(own.start ?? own.from) || (!filled(own.end ?? own.until) && filled(own[dateKey]));
+        afterLinks.set(p, { links: after, ownStart });
+      }
       phases.push(p);
       byPath.set(path, p);
     }
@@ -217,12 +291,55 @@ export function collectTimeline(): TimelineData {
       continue;
     }
     p.endsAt = m.path;
+    p.endReached = m.reached;
     m.phasePath ??= p.path;
     const end = endWhenOf(m.span);
     if (!end) continue;
     const start = ownStart(p.span);
     p.span = start ? periodSpan(start, end) : pointSpan(end);
   }
+
+  // Phases that wait for something can't start before it's done.
+  for (const [p, { links }] of afterLinks) {
+    for (const link of links) {
+      const file = app.vault.resolveLink(link, p.path);
+      const x = file ? byPath.get(file.path) : undefined;
+      if (!x || x === p) p.afterBroken.push(`[[${link}]]`);
+      else if (!p.after.includes(x.path)) p.after.push(x.path);
+    }
+  }
+  const data0 = { byPath } as TimelineData;
+  for (const p of afterLinks.keys()) p.afterCycle = waitsFor(data0, p.path, p.path) || p.after.some((x) => waitsFor(data0, x, p.path));
+  const settled = new Set<Phase>();
+  const settle = (p: Phase): void => {
+    if (settled.has(p)) return;
+    settled.add(p);
+    const raw = afterLinks.get(p);
+    if (!raw || p.afterCycle || p.span.invalid) return;
+    let best: { day: number; when: When; by: string } | null = null;
+    for (const path of p.after) {
+      const x = byPath.get(path)!;
+      if (x.type === 'phase') settle(x);
+      const lim = limitOf(x);
+      if (lim && (!best || lim.day > best.day)) best = { ...lim, by: x.path };
+    }
+    if (!best) return;
+    p.earliest = best.day;
+    p.earliestBy = best.by;
+    if (raw.ownStart) {
+      p.conflict = p.span.kind !== 'none' && p.span.start!.to < best.day;
+      return;
+    }
+    // Only an end (or nothing): the start comes from what it waits for.
+    const end = lastWhen(p.span);
+    p.startDerived = true;
+    p.ownEnd = end;
+    if (end && end.to < best.when.from) {
+      p.conflict = true;
+      p.span = pointSpan(best.when);
+    } else p.span = end ? periodSpan(best.when, end) : pointSpan(best.when);
+  };
+  for (const p of afterLinks.keys()) settle(p);
 
   // Bullets that link to a milestone note tie that milestone to the phase.
   for (const p of phases) {
@@ -317,9 +434,20 @@ export async function setSpan(item: { path: string; dateKey: string }, span: Spa
  * (`endDelta` days) the milestone moves along with it.
  */
 export async function moveItem(data: TimelineData, item: TimelineItem, span: Span, endDelta = 0): Promise<void> {
-  if (item.type !== 'phase' || !item.endsAt) return setSpan(item, span);
+  // A phase that starts right after something keeps doing so when only its end changes.
+  const keepsStart = item.type === 'phase' && item.startDerived && span.kind !== 'none' && item.span.kind !== 'none' && sameWhen(span.start, item.span.start);
+  if (item.type !== 'phase' || !item.endsAt) {
+    if (!keepsStart) return setSpan(item, span);
+    const end = span.kind === 'period' && span.end ? span.end : null;
+    return updateFrontmatter(item.path, (doc) => {
+      for (const k of ['until', 'from', 'start', item.dateKey]) if (doc.has(k)) doc.delete(k);
+      if (end) doc.set('end', whenToString(end));
+      else if (doc.has('end')) doc.delete('end');
+    });
+  }
   const m = data.byPath.get(item.endsAt);
   if (endDelta && m && m.span.kind !== 'none') await setSpan(m, shiftSpan(m.span, endDelta));
+  if (keepsStart) return;
   const start = span.kind === 'none' ? null : span.start;
   await updateFrontmatter(item.path, (doc) => {
     for (const k of [item.dateKey, 'from']) if (doc.has(k)) doc.delete(k);
@@ -347,6 +475,98 @@ export async function unlinkPhaseEnd(data: TimelineData, p: Phase): Promise<void
     for (const k of ['end', 'until']) if (doc.has(k)) doc.delete(k);
     if (end) doc.set(p.span.kind === 'period' ? 'end' : p.dateKey, whenToString(end));
   });
+}
+
+/** Write what a phase waits for: `after: "[[Design]]"`, or a list when it's more than one. */
+export async function setAfter(data: TimelineData, p: Phase, paths: string[]): Promise<void> {
+  const links = paths.map((path) => data.byPath.get(path)).filter((x): x is TimelineItem => !!x).map((x) => `[[${app.vault.linkText(x.file)}]]`);
+  // A phase that started right after what it waited for keeps that day as its own start.
+  const keep = !links.length && p.startDerived && p.span.kind !== 'none' ? p.span.start : null;
+  await updateFrontmatter(p.path, (doc) => {
+    if (doc.has('after')) doc.delete('after');
+    if (links.length === 1) doc.set('after', links[0]);
+    else if (links.length) doc.set('after', links);
+    if (keep) {
+      for (const k of ['from', 'start']) if (doc.has(k)) doc.delete(k);
+      doc.set('start', whenToString(keep));
+    }
+  });
+}
+
+/** How far a phase has to move so it starts no earlier than `day`, keeping how rough its start is. */
+function pushDelta(p: Phase, day: number): number {
+  if (p.span.kind === 'none' || !p.span.start) return 0;
+  const s = p.span.start;
+  const target = s.precision === 'day' ? day : windowOf(s.precision, day).from;
+  return Math.max(0, target - s.from);
+}
+
+/** The span a phase would have after being moved `delta` days but no earlier than it may start. */
+export function keepAfter(p: Phase, span: Span): Span {
+  if (p.earliest == null || p.afterCycle || span.kind === 'none' || !span.start || span.start.to >= p.earliest) return span;
+  const s = span.start;
+  const target = s.precision === 'day' ? p.earliest : windowOf(s.precision, p.earliest).from;
+  return shiftSpan(span, target - s.from);
+}
+
+/** Move a phase later so it starts no earlier than `day`. Its length stays; a milestone it ends at moves too. */
+export async function pushPhase(data: TimelineData, p: Phase, day: number): Promise<boolean> {
+  const delta = pushDelta(p, day);
+  if (!delta) return false;
+  await moveItem(data, p, shiftSpan(p.span, delta), delta);
+  return true;
+}
+
+const sameWhen = (a: When | null, b: When | null) => (!a && !b) || (!!a && !!b && a.precision === b.precision && a.from === b.from && a.to === b.to);
+
+/**
+ * After a change, keep everything in order: a phase that now starts before what it
+ * waits for is done moves later (and so does what waits for it, and so on), and a
+ * phase that starts right after something keeps its length when that moves.
+ * Only phases touched by the change move; older clashes are left for you to see.
+ * `written` gives the notes changed so far. Returns the phases that moved.
+ */
+export async function settleAfter(before: TimelineData, written: () => Set<string>): Promise<Phase[]> {
+  const moved = new Map<string, Phase>();
+  let prev = before;
+  for (let round = 0; round < 40; round++) {
+    const now = collectTimeline();
+    const changed = written();
+    for (const item of now.byPath.values()) {
+      const old = before.byPath.get(item.path);
+      if (!old || old.span.from !== item.span.from || old.span.to !== item.span.to || old.span.kind !== item.span.kind) changed.add(item.path);
+    }
+    let acted = false;
+    for (const p of now.phases) {
+      if (!p.after.length || p.afterCycle) continue;
+      if (p.startDerived) {
+        // It starts right after something that just moved: its end moves along, so it keeps its length.
+        const old = prev.byPath.get(p.path);
+        if (old?.type !== 'phase' || !old.startDerived || old.span.kind === 'none' || p.span.kind === 'none' || !p.ownEnd || !sameWhen(old.ownEnd, p.ownEnd)) continue;
+        const d = p.span.start!.from - old.span.start!.from;
+        if (!d) continue;
+        const m = p.endsAt ? now.byPath.get(p.endsAt) : null;
+        if (m) await setSpan(m, shiftSpan(m.span, d));
+        else {
+          const end = shiftSpan(pointSpan(p.ownEnd), d).start!;
+          await updateFrontmatter(p.path, (doc) => {
+            if (doc.has('until')) doc.delete('until');
+            doc.set('end', whenToString(end));
+          });
+        }
+        moved.set(p.path, p);
+        acted = true;
+      } else if (p.conflict && p.earliest != null && (changed.has(p.path) || p.after.some((a) => changed.has(a)))) {
+        if (await pushPhase(now, p, p.earliest)) {
+          moved.set(p.path, p);
+          acted = true;
+        }
+      }
+    }
+    if (!acted) break;
+    prev = now;
+  }
+  return [...moved.values()];
 }
 
 export async function setReached(m: { path: string }, reached: boolean): Promise<void> {

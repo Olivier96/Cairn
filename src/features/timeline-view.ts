@@ -6,9 +6,10 @@ import { Menu, showMenu, MenuEntry } from '../ui/menu';
 import { Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { QuickAddModal } from './tasks-view';
-import { addStep, collectTimeline, createItem, Lane, linkPhaseEnd, Milestone, moveItem, Phase, setReached, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd } from './timeline-data';
-import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, formatWhen, parseSpanText, parseWhen, parts, periodSpan, pointSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
-import { isOverdue, makeWindow, planSharpness, renderAgenda, renderLanes, stage, ViewWindow } from './timeline-render';
+import { addStep, collectTimeline, createItem, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, pushPhase, setAfter, setReached, settleAfter, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor } from './timeline-data';
+import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, formatWhen, parseSpanText, parseWhen, parts, periodSpan, pointSpan, shiftSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
+import { isOverdue, makeWindow, milestoneRel, nextUp, PHASE_STATE_LABEL, phaseRel, phaseState, planSharpness, renderAgenda, renderLanes, stage, ViewWindow } from './timeline-render';
+import { timelineHistory } from './timeline-undo';
 import './timeline.css';
 
 type Mode = 'lanes' | 'agenda';
@@ -128,7 +129,11 @@ export class TimelineView extends View {
     this.main = h('div', { class: 'tl-main' }, this.content);
     this.panel = h('aside', { class: 'tl-panel', 'aria-label': 'Details' });
     this.el.append(this.toolbar, h('div', { class: 'tl-split' }, this.main, this.panel));
-    this.unsubs.push(app.vault.on('changed', () => this.refresh()), app.on('settings-changed', () => this.refresh()));
+    this.unsubs.push(
+      app.vault.on('changed', () => this.refresh()),
+      app.on('settings-changed', () => this.refresh()),
+      timelineHistory.onChange(() => this.visible && this.renderToolbar()),
+    );
     this.ro = new ResizeObserver(() => {
       const w = this.main.clientWidth;
       if (this.visible && this.mode === 'lanes' && Math.abs(w - this.lastWidth) > 2) this.renderMain();
@@ -209,6 +214,40 @@ export class TimelineView extends View {
     this.render();
   }
 
+  /** Select something and bring it into view. */
+  reveal(path: string): void {
+    const item = this.data.byPath.get(path);
+    this.selected = path;
+    if (item && item.span.kind !== 'none' && (item.span.to < this.win.start || item.span.from > this.win.end)) {
+      const d = parts(Math.max(item.span.from, Math.min(item.span.to, todayNum())));
+      this.setWindow(d.y, Math.floor(d.m / this.months) * this.months);
+    } else this.render();
+  }
+
+  /**
+   * Make a change as one step you can undo, then keep things in order: whatever waits
+   * for something that moved, and now starts too early, moves later along with it.
+   * `self` is the item being changed, so a nudge back into place can be explained.
+   */
+  act(label: string, fn: () => Promise<unknown>, self?: string): Promise<void> {
+    const before = collectTimeline();
+    return timelineHistory
+      .record(label, async () => {
+        await fn();
+        const moved = await settleAfter(before, () => timelineHistory.written());
+        const after = collectTimeline();
+        const me = moved.find((p) => p.path === self);
+        const others = moved.filter((p) => p !== me);
+        if (me) {
+          const p = after.byPath.get(me.path);
+          const by = p?.type === 'phase' && p.earliestBy ? after.byPath.get(p.earliestBy) : null;
+          if (p && by && p.span.kind !== 'none') notice(`${p.title} can't start before ${by.title} is done, so it starts ${formatWhen(p.span.start!)}.`, 5000);
+        }
+        if (others.length) notice(`Also moved, to stay after what ${others.length === 1 ? 'it waits' : 'they wait'} for: ${others.map((p) => p.title).join(', ')}.`, 5000);
+      })
+      .catch((e) => notice(`Couldn't save: ${e}`));
+  }
+
   render(): void {
     this.renderToolbar();
     this.renderMain();
@@ -245,6 +284,23 @@ export class TimelineView extends View {
       showMenu(e, entries.length ? entries : [{ title: 'No projects yet', disabled: true }]);
     };
     const shownLanes = this.data.lanes.length - this.data.lanes.filter((l) => this.hidden.has(l.key)).length;
+    const visibleMs = this.data.lanes.filter((l) => !this.hidden.has(l.key)).flatMap((l) => l.milestones);
+    const next = nextUp(visibleMs);
+    const late = visibleMs.filter((m) => isOverdue(m)).sort((a, b) => a.span.to - b.span.to);
+    const mod = navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl+';
+    const undoLabel = timelineHistory.undoLabel;
+    const redoLabel = timelineHistory.redoLabel;
+    const history = h('div', { class: 'tl-history' },
+      h('button', { class: 'clickable-icon tl-undo', type: 'button', disabled: !undoLabel, title: undoLabel ? `Undo: ${undoLabel} (${mod}Z)` : 'Nothing to undo', 'aria-label': 'Undo', onclick: () => void timelineHistory.undo() }, icon('Undo2', 16)),
+      h('button', { class: 'clickable-icon tl-redo', type: 'button', disabled: !redoLabel, title: redoLabel ? `Redo: ${redoLabel} (${mod}Shift+Z)` : 'Nothing to redo', 'aria-label': 'Redo', onclick: () => void timelineHistory.redo() }, icon('Redo2', 16)));
+    const status = h('div', { class: 'tl-status' },
+      next
+        ? h('button', { class: 'tl-next', type: 'button', title: `${next.title} · ${formatSpan(next.span)}`, onclick: () => this.reveal(next.path) },
+          h('span', { class: 'tl-next-label' }, 'Next up'), h('b', null, next.title), h('span', { class: 'tl-next-rel' }, milestoneRel(next)))
+        : null,
+      late.length
+        ? h('button', { class: 'tl-late', type: 'button', title: late.map((m) => `${m.title}: ${milestoneRel(m)}`).join('\n'), onclick: () => this.reveal(late[0].path) }, icon('CircleAlert', 13), `${late.length} late`)
+        : null);
     this.toolbar.append(
       h('div', { class: 'tl-nav' },
         h('button', { class: 'clickable-icon', type: 'button', title: 'Earlier', 'aria-label': 'Earlier', onclick: () => this.setWindow(this.year, this.month - this.months) }, icon('ChevronLeft', 16)),
@@ -253,6 +309,8 @@ export class TimelineView extends View {
         h('button', { class: 'btn btn-small', type: 'button', onclick: goToday }, 'Today')),
       seg<string>([['12', 'Year'], ['6', 'Half'], ['3', 'Quarter']], String(this.months), (v) => zoom(Number(v)), 'Zoom'),
       seg<Mode>([['lanes', 'Lanes'], ['agenda', 'Agenda']], this.mode, (v) => { this.mode = v; this.changed(); }, 'View'),
+      history,
+      status,
       h('div', { class: 'tl-sharp', title: 'How much of the plan has exact dates' },
         h('div', { class: 'tl-sharp-top' }, h('span', null, 'Plan sharpness'), h('b', null, `${sharp.pct}%`)),
         h('div', { class: 'tl-sharp-bar' }, h('div', { style: { width: `${sharp.pct}%` } })),
@@ -294,7 +352,25 @@ export class TimelineView extends View {
       onMove: (item, span, endDelta) => this.move(item, span, endDelta),
       onLink: (phase, m) => {
         this.selected = phase.path;
-        void linkPhaseEnd(phase, m).then(() => notice(`${phase.title} now ends at ${m.title}.`)).catch((e) => notice(`Couldn't link them: ${e}`));
+        void this.act(`Make "${phase.title}" end at "${m.title}"`, async () => {
+          await linkPhaseEnd(phase, m);
+          notice(`${phase.title} now ends at ${m.title}.`);
+        }, phase.path);
+      },
+      onLinkAfter: (phase, target) => {
+        this.selected = phase.path;
+        void this.act(`Make "${phase.title}" start after "${target.title}"`, async () => {
+          await setAfter(this.data, phase, phase.after.includes(target.path) ? phase.after : [...phase.after, target.path]);
+          // Dropped right on it: the phase now starts as soon as that's done.
+          const lim = limitOf(target);
+          const s = phase.span.kind !== 'none' && !phase.startDerived ? phase.span.start : null;
+          if (lim && s) {
+            const start = s.precision === 'day' ? windowOf('day', lim.day) : windowOf(s.precision, lim.day);
+            const end = phase.span.kind === 'period' ? phase.span.end : null;
+            await moveItem(this.data, phase, end && end.to >= start.from ? periodSpan(start, end) : shiftSpan(phase.span, start.from - s.from));
+          }
+          notice(`${phase.title} now starts after ${target.title}.`);
+        }, phase.path);
       },
       onAdd: (lane, day, anchor) => {
         const init = { project: lane.key ? lane.name : '', when: day == null ? '' : whenToString(windowOf('month', day)) };
@@ -309,7 +385,7 @@ export class TimelineView extends View {
 
   private move(item: TimelineItem, span: Span, endDelta?: number): void {
     this.selected = item.path;
-    void moveItem(this.data, item, span, endDelta).catch((e) => notice(`Couldn't save the date: ${e}`));
+    void this.act(`Move "${item.title}"`, () => moveItem(this.data, item, span, endDelta), item.path);
   }
 
   newItem(init: Partial<{ type: 'milestone' | 'phase'; project: string; phasePath: string; when: string }>): void {
@@ -337,13 +413,17 @@ export class TimelineView extends View {
           h('div', null, h('span', { class: 'tl-glyph' }), 'Exact day'),
           h('div', null, h('span', { class: 'tl-glyph is-reached' }), 'Reached'),
           h('div', null, h('span', { class: 'tl-chip-bar' }), 'Phase, with a dot for each step'),
-          h('div', null, 'Drag a bar or milestone to move it, or drag its edge to stretch it. Double-click an edge to make it rough or exact. Drop the end of a phase on a milestone to make the phase end there.'),
+          h('div', null, h('span', { class: 'tl-chip-bar is-current' }), 'Phase in progress (accent edge), finished (filled) or running late (red)'),
+          h('div', null, h('span', { class: 'tl-glyph is-next' }), 'Next up: the first milestone still to come in each project'),
+          h('div', null, h('span', { class: 'tl-dep-sample' }), 'A phase that waits for something: it starts after that is done'),
+          h('div', null, 'Drag a bar or milestone to move it, or drag its edge to stretch it. Double-click an edge to make it rough or exact. Drop the end of a phase on a milestone to make the phase end there, or drop its start on the end of something to make it wait for that.'),
+          h('div', null, `Made a mistake? ${navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl+'}Z undoes it.`),
           h('div', null, 'Drag a "no date yet" chip onto a lane, or onto a month in the Agenda, to give it a month. The + next to a project adds a milestone or phase to it; double-clicking a lane adds a milestone in that month.')),
       );
       return;
     }
     const lane = this.data.lanes.find((l) => (item.type === 'milestone' ? l.milestones.includes(item) : l.phases.includes(item)));
-    const apply = (span: Span) => void moveItem(this.data, item, span).catch((e) => notice(`Couldn't save the date: ${e}`));
+    const apply = (span: Span) => void this.act(`Change the date of "${item.title}"`, () => moveItem(this.data, item, span), item.path);
     const section = (title: string, ...children: (HTMLElement | null)[]) => h('div', { class: 'tl-panel-section' }, h('div', { class: 'tl-panel-label' }, title), ...children);
 
     this.panel.append(
@@ -372,7 +452,7 @@ export class TimelineView extends View {
           apply(withPrecision(span, m as Precision, this.fallbackDay()));
         };
         when = section('When',
-          h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), isOverdue(item) ? ' · overdue' : ''),
+          h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), milestoneRel(item) ? ` · ${milestoneRel(item)}` : ''),
           seg<string>([['none', 'No date'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day'], ['period', 'Period']], mode, setMode, 'How exact'));
         when.classList.add('tl-when');
         if (span.kind === 'point' && span.start) {
@@ -409,7 +489,7 @@ export class TimelineView extends View {
       item.type === 'milestone' ? h('span', { class: st === 'reached' ? 'is-active' : '' }, 'Reached') : null);
     this.panel.appendChild(section('Stage', stageRow,
       item.type === 'milestone'
-        ? h('button', { class: `btn btn-small${item.reached ? '' : ' mod-cta'}`, type: 'button', onclick: () => void setReached(item, !item.reached) }, item.reached ? 'Not reached after all' : 'Mark reached')
+        ? h('button', { class: `btn btn-small${item.reached ? '' : ' mod-cta'}`, type: 'button', onclick: () => void this.act(item.reached ? `Mark "${item.title}" not reached` : `Mark "${item.title}" reached`, () => setReached(item, !item.reached)) }, item.reached ? 'Not reached after all' : 'Mark reached')
         : null));
 
     if (item.type === 'milestone') this.milestoneSections(item, section);
@@ -436,7 +516,7 @@ export class TimelineView extends View {
     const e = span.kind === 'none' ? null : span.kind === 'period' && span.end ? span.end : span.start!;
     const join = (a: When, b: When) => (a.precision === b.precision && a.from === b.from ? pointSpan(a) : periodSpan(a, b));
     const summary = span.kind === 'none' ? 'No dates yet' : span.kind === 'point' ? `During ${formatSpan(span)}` : formatSpan(span);
-    const when = section('When', h('div', { class: 'tl-when-text' }, summary));
+    const when = section('When', h('div', { class: 'tl-when-text' }, summary), this.phaseStatus(p));
     when.classList.add('tl-when');
     const row = (edge: 'start' | 'end') => {
       const w = edge === 'start' ? s : e;
@@ -456,8 +536,8 @@ export class TimelineView extends View {
   private linkedWhen(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): HTMLElement {
     const m = this.data.byPath.get(p.endsAt!) as Milestone;
     const start = m.span.kind === 'none' ? (p.span.kind === 'none' ? null : p.span.start) : p.span.kind === 'period' ? p.span.start : null;
-    const apply = (span: Span) => void moveItem(this.data, p, span).catch((e) => notice(`Couldn't save the date: ${e}`));
-    const when = section('When', h('div', { class: 'tl-when-text' }, m.span.kind === 'none' ? `${start ? formatWhen(start) : 'No start yet'} to when ${m.title} is reached` : formatSpan(p.span)));
+    const apply = (span: Span) => void this.act(`Change the date of "${p.title}"`, () => moveItem(this.data, p, span), p.path);
+    const when = section('When', h('div', { class: 'tl-when-text' }, m.span.kind === 'none' ? `${start ? formatWhen(start) : 'No start yet'} to when ${m.title} is reached` : formatSpan(p.span)), this.phaseStatus(p));
     when.classList.add('tl-when');
     when.append(
       h('div', { class: 'tl-period-row' }, h('span', null, 'From'),
@@ -472,6 +552,65 @@ export class TimelineView extends View {
     return when;
   }
 
+  /** "In progress · ends in 9 days". */
+  private phaseStatus(p: Phase): HTMLElement | null {
+    const st = phaseState(p);
+    if (!st) return null;
+    const rel = phaseRel(p);
+    return h('div', { class: `tl-phase-status is-${st}` }, h('span', { class: 'tl-phase-dot' }), PHASE_STATE_LABEL[st], rel && rel !== 'finished' ? ` · ${rel}` : '');
+  }
+
+  /** What a phase waits for, and whether it's in order. */
+  private afterSection(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): HTMLElement {
+    const preds = p.after.map((a) => this.data.byPath.get(a)).filter((x): x is TimelineItem => !!x);
+    const glyph = (x: TimelineItem) => (x.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : h('span', { class: `tl-glyph${x.span.exact ? '' : ' is-rough'}${x.reached ? ' is-reached' : ''}` }));
+    const endText = (x: TimelineItem) => {
+      if (x.span.kind === 'none') return 'no date yet';
+      if (x.type === 'milestone') return formatSpan(x.span, true);
+      const e = x.span.kind === 'period' && x.span.end ? x.span.end : x.span.start!;
+      return `ends ${formatWhen(e, true)}`;
+    };
+    const list = h('div', { class: 'tl-list tl-after-list' });
+    for (const x of preds) {
+      list.appendChild(h('div', { class: 'tl-list-row tl-after-row', dataset: { path: x.path } }, glyph(x),
+        h('button', { class: 'tl-link', type: 'button', title: `Show ${x.title}`, onclick: () => this.select(x.path) }, x.title),
+        h('span', { class: 'tl-step-when' }, endText(x)),
+        h('button', { class: 'clickable-icon tl-after-remove', type: 'button', title: `Don't wait for ${x.title}`, 'aria-label': `Don't wait for ${x.title}`, onclick: () => void this.act(`Stop "${p.title}" waiting for "${x.title}"`, () => setAfter(this.data, p, p.after.filter((a) => a !== x.path)), p.path) }, icon('X', 12))));
+    }
+    // Anything it could wait for: not itself, not what it already waits for, and nothing that waits for it.
+    const lane = this.data.lanes.find((l) => l.phases.includes(p));
+    const ok = (x: TimelineItem) => x !== p && !p.after.includes(x.path) && !waitsFor(this.data, x.path, p.path);
+    const option = (x: TimelineItem) => h('option', { value: x.path }, `${x.title} · ${endText(x)}`);
+    const ownItems = lane ? [...lane.phases, ...lane.milestones].filter(ok) : [];
+    const rest = [...this.data.phases, ...this.data.milestones].filter((x) => ok(x) && !ownItems.includes(x));
+    const add = h('select', { class: 'dropdown', 'aria-label': 'Starts after' },
+      h('option', { value: '', selected: true }, preds.length ? 'Also wait for…' : 'Pick what it waits for…'),
+      ...(ownItems.length ? [h('optgroup', { label: lane?.key ? lane.name : 'No project' }, ...ownItems.map(option))] : []),
+      ...(rest.length ? [h('optgroup', { label: 'Other projects' }, ...rest.map(option))] : []));
+    add.addEventListener('change', () => {
+      const x = add.value ? this.data.byPath.get(add.value) : null;
+      if (x) void this.act(`Make "${p.title}" start after "${x.title}"`, () => setAfter(this.data, p, [...p.after, x.path]), p.path);
+    });
+    const by = p.earliestBy ? this.data.byPath.get(p.earliestBy) : null;
+    const lim = by ? limitOf(by) : null;
+    const notes: (HTMLElement | null)[] = [];
+    if (p.afterCycle) notes.push(h('div', { class: 'tl-panel-note is-warning' }, `${p.title} waits for something that waits for it, so Cairn can't keep them in order. Remove one of the links.`));
+    if (p.afterBroken.length) notes.push(h('div', { class: 'tl-panel-note is-warning' }, `The note says after: ${p.afterBroken.join(', ')}, which isn't a milestone or phase.`));
+    if (p.conflict && by && lim) {
+      notes.push(h('div', { class: 'tl-panel-note is-warning tl-after-conflict' }, p.startDerived ? `It ends before ${by.title} is done (${formatWhen(lim.when)}).` : `It starts before ${by.title} is done (${formatWhen(lim.when)}).`));
+      if (!p.startDerived) notes.push(h('button', { class: 'btn btn-small mod-cta tl-after-fix', type: 'button', onclick: () => void this.act(`Move "${p.title}" after "${by.title}"`, () => pushPhase(this.data, p, p.earliest!)) }, `Move it to start after ${by.title}`));
+    } else if (by && lim) {
+      notes.push(h('div', { class: 'tl-panel-note' }, p.startDerived
+        ? `It starts right after ${by.title} (${formatWhen(lim.when)}) and moves with it. Give it a start of its own to wait longer.`
+        : `It can't start before ${by.title} is done (${formatWhen(lim.when)}). If that moves later, this phase is pushed along.`));
+    } else if (!preds.length && !p.afterBroken.length) {
+      notes.push(h('div', { class: 'tl-panel-note' }, 'Pick a phase or milestone that has to be done first. Moving it later then pushes this phase along. You can also drag the start of the bar onto it.'));
+    }
+    const sec = section('Starts after', preds.length ? list : null, add, ...notes);
+    sec.classList.add('tl-after');
+    return sec;
+  }
+
   private phaseSections(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): void {
     // Ends at: its own date, or a milestone.
     const lane = this.data.lanes.find((l) => l.phases.includes(p));
@@ -484,9 +623,9 @@ export class TimelineView extends View {
       ...(rest.length ? [h('optgroup', { label: 'Other projects' }, ...rest.map(option))] : []));
     ends.addEventListener('change', () => {
       const m = ends.value ? this.data.byPath.get(ends.value) : null;
-      const done = m?.type === 'milestone' ? linkPhaseEnd(p, m) : unlinkPhaseEnd(this.data, p);
-      void done.catch((e) => notice(`Couldn't save: ${e}`));
+      void this.act(m ? `Make "${p.title}" end at "${m.title}"` : `Give "${p.title}" its own end`, () => (m?.type === 'milestone' ? linkPhaseEnd(p, m) : unlinkPhaseEnd(this.data, p)), p.path);
     });
+    this.panel.appendChild(this.afterSection(p, section));
     this.panel.appendChild(section('Ends at', ends, p.endsAt ? null : h('div', { class: 'tl-panel-note' }, 'Pick the milestone this phase leads to, and its end follows that milestone. You can also drag the end of the bar onto it.')));
 
     const list = h('div', { class: 'tl-list' });
@@ -494,8 +633,11 @@ export class TimelineView extends View {
       const linked = s.milestonePath ? this.data.byPath.get(s.milestonePath) : null;
       const box = h('input', { type: 'checkbox', class: 'task-checkbox', checked: s.checked === true, 'aria-label': s.text });
       box.addEventListener('change', () => {
-        if (linked?.type === 'milestone') void setReached(linked, box.checked);
-        void toggleStep(p, s, box.checked);
+        const checked = box.checked;
+        void this.act(`${checked ? 'Tick' : 'Untick'} "${s.text}"`, async () => {
+          if (linked?.type === 'milestone') await setReached(linked, checked);
+          await toggleStep(p, s, checked);
+        });
       });
       list.appendChild(h('div', { class: `tl-list-row is-step${s.checked ? ' is-done' : ''}` }, box,
         linked ? h('button', { class: 'tl-link', type: 'button', title: 'Show this milestone', onclick: () => this.select(linked.path) }, s.text) : h('span', { class: 'tl-step-text' }, s.text),
@@ -507,7 +649,7 @@ export class TimelineView extends View {
       e.preventDefault();
       const text = add.value;
       add.value = '';
-      void addStep(p, text);
+      void this.act(`Add step "${text.trim()}"`, () => addStep(p, text));
     });
     this.panel.appendChild(section(`Track${p.steps.length ? ` · ${p.stepsDone} of ${p.steps.length} done` : ''}`,
       p.steps.length ? list : h('div', { class: 'tl-panel-note' }, 'The bullets in this phase\'s note are its steps. Start a bullet with a date to place it on the bar.'),
@@ -683,6 +825,14 @@ export function registerTimeline(): void {
   app.commands.add({ id: 'open-timeline', name: 'Timeline: Open timeline', icon: 'Milestone', run: () => void openTimeline() });
   app.commands.add({ id: 'new-milestone', name: 'Timeline: Create new milestone', run: async () => (await openTimeline()).newItem({ type: 'milestone' }) });
   app.commands.add({ id: 'new-phase', name: 'Timeline: Create new phase', run: async () => (await openTimeline()).newItem({ type: 'phase' }) });
+  // Ctrl+Z on the timeline undoes the last change made there (typing in a field keeps its own undo).
+  const onTimeline = () => {
+    const view = app.workspace.activeLeaf?.view;
+    const focus = document.activeElement as HTMLElement | null;
+    return view instanceof TimelineView && !view.el.hidden && !focus?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  };
+  app.commands.add({ id: 'timeline-undo', name: 'Timeline: Undo', icon: 'Undo2', hotkeys: ['Mod+Z'], check: onTimeline, run: () => timelineHistory.undo() });
+  app.commands.add({ id: 'timeline-redo', name: 'Timeline: Redo', icon: 'Redo2', hotkeys: ['Mod+Shift+Z', 'Mod+Y'], check: onTimeline, run: () => timelineHistory.redo() });
   app.layout.addRibbon({ id: 'timeline', icon: 'Milestone', title: 'Open timeline', run: () => void openTimeline() });
   registerCodeBlock('timeline', (source, el, ctx) => renderBlock(source, el, ctx.sourcePath));
 }
