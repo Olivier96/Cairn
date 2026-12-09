@@ -261,8 +261,10 @@ year: ${Y}
 tags: [phase]
 project: "[[Website relaunch]]"
 start: ${Y}-01
-end: ${Y}-03-19
+end: "[[Design freeze]]"
 ---
+A phase is a stretch of work. This one ends at the Design freeze milestone, so moving that milestone stretches the phase.
+
 The bullets under Track are the steps of this phase. Start one with a date to place it.
 
 ## Track
@@ -293,7 +295,7 @@ date: ${Y}-Q3
 ## Track
 
 - [ ] Press list
-- [ ] [[Launch campaign]]
+- [ ] Launch campaign
 - [ ] [[Public launch]]
 `,
     'Plan/Plan approved.md': `---
@@ -318,7 +320,7 @@ date: ${Y}-06
 Sometime in June. Pick the day once the build is on track.
 `,
     'Plan/Launch campaign.md': `---
-tags: [milestone]
+tags: [phase]
 project: "[[Website relaunch]]"
 start: ${Y}-08
 end: ${Y}-08-31

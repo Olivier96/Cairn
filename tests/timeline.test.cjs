@@ -118,6 +118,60 @@ module.exports = async (t) => {
   await settle();
   t.check('dropping a no-date chip on the lane gives it that month', /date: 2031-(10|11)\n/.test(await fm('TL/Undated one.md')), await fm('TL/Undated one.md'));
 
+  // ---------------------------------------------------------------- stretching, and phases that end at a milestone
+  const phase = lane.locator('.tl-phase[data-path="TL/Design phase.md"]');
+  const drag = async (fromX, y, toX) => {
+    await page.mouse.move(fromX, y);
+    await page.mouse.down();
+    await page.mouse.move((fromX + toX) / 2, y, { steps: 4 });
+    await page.mouse.move(toX, y, { steps: 4 });
+    await page.mouse.up();
+    await settle();
+  };
+  const sunday = (s) => new Date(`${s}T00:00:00Z`).getUTCDay() === 0;
+  let pb = await phase.boundingBox();
+  t.check('bars get a handle on each end', (await phase.locator('.tl-edge.is-start').count()) === 1 && (await phase.locator('.tl-edge.is-end').count()) === 1);
+  await phase.hover();
+  await drag(pb.x + pb.width - 2, pb.y + pb.height / 2, pb.x + pb.width + 70);
+  let endDate = /end: (2031-\d\d-\d\d)/.exec(await fm('TL/Design phase.md'))?.[1] ?? '';
+  t.check('dragging an exact end stretches the bar, snapped to a week in the year view', endDate > '2031-04-01' && sunday(endDate) && /start: 2031-01\n/.test(await fm('TL/Design phase.md')), await fm('TL/Design phase.md'));
+
+  const diamond = await ms('Exact day').locator('.tl-diamond').boundingBox();
+  pb = await phase.boundingBox();
+  await phase.hover();
+  await drag(pb.x + pb.width - 2, pb.y + pb.height / 2, diamond.x + diamond.width / 2);
+  t.check('dropping a phase\'s end on a milestone makes it end there', /end: ["']\[\[Exact day\]\]["']/.test(await fm('TL/Design phase.md')) && (await phase.getAttribute('class')).includes('ends-at') && (await lane.locator('.tl-link-line').count()) === 1, await fm('TL/Design phase.md'));
+  await shot(page, 'timeline-phase-ends-at');
+
+  pb = await phase.boundingBox();
+  await phase.hover();
+  await drag(pb.x + pb.width - 2, pb.y + pb.height / 2, pb.x + pb.width + 40);
+  const movedDay = /date: (2031-\d\d-\d\d)/.exec(await fm('TL/Exact day.md'))?.[1] ?? '';
+  pb = await phase.boundingBox();
+  const nd = await ms('Exact day').locator('.tl-diamond').boundingBox();
+  t.check('dragging that end moves the milestone, and the phase follows', movedDay > '2031-03-19' && /end: ["']\[\[Exact day\]\]["']/.test(await fm('TL/Design phase.md')) && Math.abs(pb.x + pb.width - (nd.x + nd.width / 2)) < 6, `${movedDay} bar end ${pb.x + pb.width} diamond ${nd.x + nd.width / 2}`);
+
+  await drag(pb.x + pb.width / 2, pb.y + pb.height / 2, pb.x + pb.width / 2 + 72);
+  const afterMove = /date: (2031-\d\d-\d\d)/.exec(await fm('TL/Exact day.md'))?.[1] ?? '';
+  t.check('moving the whole phase moves its milestone too', /start: 2031-02\n/.test(await fm('TL/Design phase.md')) && afterMove > movedDay, `${await fm('TL/Design phase.md')} / ${afterMove}`);
+
+  await phase.locator('.tl-edge.is-start').dblclick();
+  await settle();
+  t.check('double-clicking a rough end makes it exact', /start: 2031-02-01\n/.test(await fm('TL/Design phase.md')), await fm('TL/Design phase.md'));
+  await phase.locator('.tl-edge.is-start').dblclick();
+  await settle();
+  t.check('double-clicking again makes it rough', /start: 2031-02\n/.test(await fm('TL/Design phase.md')), await fm('TL/Design phase.md'));
+
+  await phase.click();
+  await settle();
+  t.check('the panel shows what the phase ends at', (await panel.locator('.tl-ends-at').innerText()).includes('Exact day') && (await panel.locator('select[aria-label="Ends at"]').inputValue()) === 'TL/Exact day.md');
+  await panel.locator('select[aria-label="Ends at"]').selectOption('');
+  await settle();
+  t.check('"Its own date" unlinks it on the milestone\'s date', new RegExp(`end: ${afterMove}\\n`).test(await fm('TL/Design phase.md')) && (await lane.locator('.tl-link-line').count()) === 0, await fm('TL/Design phase.md'));
+  await panel.locator('select[aria-label="Ends at"]').selectOption('TL/Exact day.md');
+  await settle();
+  t.check('picking a milestone in the panel links it again', /end: ["']\[\[Exact day\]\]["']/.test(await fm('TL/Design phase.md')) && (await lane.locator('.tl-link-line').count()) === 1, await fm('TL/Design phase.md'));
+
   // ---------------------------------------------------------------- new milestone, agenda, embed
   await page.locator('.tl-toolbar button', { hasText: 'New' }).click();
   await page.locator('.menu-item', { hasText: 'New milestone' }).click();
@@ -137,6 +191,19 @@ module.exports = async (t) => {
   t.check('agenda groups the year by quarter, with a "No date yet" section', quarters.includes('Q1 2031') && quarters.includes('No date yet') && (await agenda.locator('.tl-agenda-row', { hasText: 'Exact day' }).count()) >= 1, quarters.join(', '));
   t.check('agenda lists dated phase steps too', (await agenda.locator('.tl-agenda-row.is-step', { hasText: 'Review round' }).count()) === 1);
   await shot(page, 'timeline-agenda');
+
+  const emptyMonth = agenda.locator('.tl-agenda-group.is-empty').first();
+  t.check('empty months stay as faint slots to drop onto', (await agenda.locator('.tl-agenda-group').count()) === 12 && (await emptyMonth.isVisible()));
+  const undatedRow = agenda.locator('.tl-agenda-row.is-draggable', { hasText: 'Bad date' });
+  t.check('rows without a date can be dragged', (await undatedRow.count()) === 1 && (await undatedRow.getAttribute('draggable')) === 'true');
+  const dragInAgenda = async (source, target) => {
+    await source.dragTo(target, { targetPosition: { x: 60, y: 8 } });
+    await settle();
+  };
+  await dragInAgenda(undatedRow, agenda.locator('.tl-agenda-group[data-month="2031-11"]'));
+  t.check('dropping one on a month gives it that month', /date: 2031-11\n/.test(await fm('TL/Bad date.md')) && (await agenda.locator('.tl-agenda-group[data-month="2031-11"] .tl-agenda-row', { hasText: 'Bad date' }).count()) === 1, await fm('TL/Bad date.md'));
+  await dragInAgenda(agenda.locator('.tl-agenda-row.is-draggable', { hasText: 'Retrospective' }), agenda.locator('.tl-agenda-quarter', { hasText: 'Q4 2031' }));
+  t.check('dropping one on a quarter makes it "sometime that quarter"', /date: 2031-Q4\n/.test(await fm('Plan/Retrospective.md')), await fm('Plan/Retrospective.md'));
 
   await page.evaluate(async () => {
     const f = await window.cairn.vault.create('TL/Embed.md', '# Embed\n\n```timeline\nproject: Apollo\nyear: 2031\n- [ ] 2031-Q4 Typed inline\n```\n\nAfter.\n');

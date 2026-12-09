@@ -6,8 +6,8 @@ import { showMenu, MenuEntry } from '../ui/menu';
 import { Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { QuickAddModal } from './tasks-view';
-import { addStep, collectTimeline, createItem, Lane, Milestone, Phase, setReached, setSpan, TimelineData, TimelineItem, toggleStep } from './timeline-data';
-import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, parseSpanText, parseWhen, parts, periodSpan, pointSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
+import { addStep, collectTimeline, createItem, Lane, linkPhaseEnd, Milestone, moveItem, Phase, setReached, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd } from './timeline-data';
+import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, formatWhen, parseSpanText, parseWhen, parts, periodSpan, pointSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
 import { isOverdue, makeWindow, planSharpness, renderAgenda, renderLanes, stage, ViewWindow } from './timeline-render';
 import './timeline.css';
 
@@ -271,7 +271,7 @@ export class TimelineView extends View {
       this.content.appendChild(
         h('div', { class: 'tl-empty' },
           h('div', { class: 'tl-empty-title' }, 'Plan your year'),
-          h('p', null, 'A milestone is a note tagged #milestone. A phase is a note tagged #phase, and the bullets in it are the steps along the way. Give either one a project to put it in that project\'s lane.'),
+          h('p', null, 'A milestone is a moment you tick off, like "Beta live": a note tagged #milestone. A phase is a stretch of work you\'re in, like "Build": a note tagged #phase, whose bullets are the steps along the way. A phase can end at a milestone, and then moves with it. Give either one a project to put it in that project\'s lane.'),
           h('p', null, 'Dates can start rough and get sharper: leave it empty, or write 2027-Q2, 2027-06, 2027-06-17, or a period like 2027-06..2027-06-30.'),
           h('div', { class: 'tl-empty-actions' },
             h('button', { class: 'btn mod-cta', type: 'button', onclick: () => this.newItem({ type: 'milestone' }) }, icon('Plus', 14), 'New milestone'),
@@ -281,7 +281,7 @@ export class TimelineView extends View {
     }
     const onOpen = (path: string) => openNote(path);
     if (this.mode === 'agenda') {
-      renderAgenda(this.content, this.data, { win: this.win, selected: this.selected, hidden: this.hidden, showSteps: this.showSteps, onSelect: (i) => this.select(i.path), onOpen });
+      renderAgenda(this.content, this.data, { win: this.win, selected: this.selected, hidden: this.hidden, showSteps: this.showSteps, onSelect: (i) => this.select(i.path), onOpen, onMove: (item, span) => this.move(item, span) });
       return;
     }
     renderLanes(this.content, this.data, {
@@ -290,12 +290,18 @@ export class TimelineView extends View {
       hidden: this.hidden,
       onSelect: (i) => this.select(i.path),
       onOpen,
-      onMove: (item, span) => {
-        this.selected = item.path;
-        void setSpan(item, span).catch((e) => notice(`Couldn't save the date: ${e}`));
+      onMove: (item, span, endDelta) => this.move(item, span, endDelta),
+      onLink: (phase, m) => {
+        this.selected = phase.path;
+        void linkPhaseEnd(phase, m).then(() => notice(`${phase.title} now ends at ${m.title}.`)).catch((e) => notice(`Couldn't link them: ${e}`));
       },
       onAdd: (lane, day) => this.newItem({ type: 'milestone', project: lane.key ? lane.name : '', when: day == null ? '' : whenToString(windowOf('month', day)) }),
     });
+  }
+
+  private move(item: TimelineItem, span: Span, endDelta?: number): void {
+    this.selected = item.path;
+    void moveItem(this.data, item, span, endDelta).catch((e) => notice(`Couldn't save the date: ${e}`));
   }
 
   newItem(init: Partial<{ type: 'milestone' | 'phase'; project: string; phasePath: string; when: string }>): void {
@@ -323,12 +329,13 @@ export class TimelineView extends View {
           h('div', null, h('span', { class: 'tl-glyph' }), 'Exact day'),
           h('div', null, h('span', { class: 'tl-glyph is-reached' }), 'Reached'),
           h('div', null, h('span', { class: 'tl-chip-bar' }), 'Phase, with a dot for each step'),
-          h('div', null, 'Drag a milestone to move it. Drag a "no date yet" chip onto a lane to give it a month. Double-click a lane to add a milestone there.')),
+          h('div', null, 'Drag a bar or milestone to move it, or drag its edge to stretch it. Double-click an edge to make it rough or exact. Drop the end of a phase on a milestone to make the phase end there.'),
+          h('div', null, 'Drag a "no date yet" chip onto a lane, or onto a month in the Agenda, to give it a month. Double-click a lane to add a milestone there.')),
       );
       return;
     }
     const lane = this.data.lanes.find((l) => (item.type === 'milestone' ? l.milestones.includes(item) : l.phases.includes(item)));
-    const apply = (span: Span) => void setSpan(item, span).catch((e) => notice(`Couldn't save the date: ${e}`));
+    const apply = (span: Span) => void moveItem(this.data, item, span).catch((e) => notice(`Couldn't save the date: ${e}`));
     const section = (title: string, ...children: (HTMLElement | null)[]) => h('div', { class: 'tl-panel-section' }, h('div', { class: 'tl-panel-label' }, title), ...children);
 
     this.panel.append(
@@ -339,44 +346,47 @@ export class TimelineView extends View {
     );
 
     // When
-    const span = item.span;
-    const mode = span.kind === 'none' ? 'none' : span.kind === 'period' ? 'period' : span.start!.precision;
-    const setMode = (m: string) => {
-      if (m === mode) return;
-      if (m === 'none') return apply(NO_SPAN);
-      if (m === 'period') {
-        const s = span.start ?? windowOf('month', this.fallbackDay());
-        return apply(periodSpan(s, windowOf('day', s.precision === 'day' ? s.from + 7 : s.to)));
+    if (item.type === 'phase' && item.endsAt) this.panel.appendChild(this.linkedWhen(item, section));
+    else {
+      const span = item.span;
+      const mode = span.kind === 'none' ? 'none' : span.kind === 'period' ? 'period' : span.start!.precision;
+      const setMode = (m: string) => {
+        if (m === mode) return;
+        if (m === 'none') return apply(NO_SPAN);
+        if (m === 'period') {
+          const s = span.start ?? windowOf('month', this.fallbackDay());
+          return apply(periodSpan(s, windowOf('day', s.precision === 'day' ? s.from + 7 : s.to)));
+        }
+        apply(withPrecision(span, m as Precision, this.fallbackDay()));
+      };
+      const when = section('When',
+        h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), isOverdue(item) ? ' · overdue' : ''),
+        seg<string>([['none', 'No date'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day'], ['period', 'Period']], mode, setMode, 'How exact'));
+      when.classList.add('tl-when');
+      if (span.kind === 'point' && span.start) {
+        when.appendChild(whenEditor(span.start, !['quarter', 'month', 'day'].includes(span.start.precision), (w) => apply(pointSpan(w))));
+      } else if (span.kind === 'period' && span.start && span.end) {
+        when.append(
+          h('div', { class: 'tl-period-row' }, h('span', null, 'From'), whenEditor(span.start, true, (w) => apply(periodSpan(w, span.end!)))),
+          h('div', { class: 'tl-period-row' }, h('span', null, 'To'), whenEditor(span.end, true, (w) => apply(periodSpan(span.start!, w)))),
+          h('div', { class: 'tl-panel-note' }, 'Either end can be rough. A rough start fades in; a rough end fades out.'));
       }
-      apply(withPrecision(span, m as Precision, this.fallbackDay()));
-    };
-    const when = section('When',
-      h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), isOverdue(item) ? ' · overdue' : ''),
-      seg<string>([['none', 'No date'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day'], ['period', 'Period']], mode, setMode, 'How exact'));
-    when.classList.add('tl-when');
-    if (span.kind === 'point' && span.start) {
-      when.appendChild(whenEditor(span.start, !['quarter', 'month', 'day'].includes(span.start.precision), (w) => apply(pointSpan(w))));
-    } else if (span.kind === 'period' && span.start && span.end) {
-      when.append(
-        h('div', { class: 'tl-period-row' }, h('span', null, 'From'), whenEditor(span.start, true, (w) => apply(periodSpan(w, span.end!)))),
-        h('div', { class: 'tl-period-row' }, h('span', null, 'To'), whenEditor(span.end, true, (w) => apply(periodSpan(span.start!, w)))),
-        h('div', { class: 'tl-panel-note' }, 'Either end can be rough. A rough start fades in; a rough end fades out.'));
+      const raw = h('input', { type: 'text', class: 'text-input tl-raw', value: spanToString(span), placeholder: 'e.g. 2027-Q2, 2027-06, 2027-06-17', spellcheck: false, 'aria-label': 'Date as written in the note' });
+      const commitRaw = () => {
+        if (raw.value.trim() === spanToString(span)) return;
+        const next = parseSpanText(raw.value);
+        if (next.invalid) {
+          notice(`Couldn't read "${raw.value}". Try 2027-Q2, 2027-06, 2027-06-17 or 2027-06..2027-06-30.`, 5000);
+          raw.value = spanToString(span);
+          return;
+        }
+        apply(next);
+      };
+      raw.addEventListener('change', commitRaw);
+      when.appendChild(h('label', { class: 'tl-raw-row' }, h('span', null, 'In the note'), raw));
+      if (span.invalid) when.appendChild(h('div', { class: 'tl-panel-note is-warning' }, `The note says "${span.invalid}", which isn't a date Cairn can read.`));
+      this.panel.appendChild(when);
     }
-    const raw = h('input', { type: 'text', class: 'text-input tl-raw', value: spanToString(span), placeholder: 'e.g. 2027-Q2, 2027-06, 2027-06-17', spellcheck: false, 'aria-label': 'Date as written in the note' });
-    const commitRaw = () => {
-      if (raw.value.trim() === spanToString(span)) return;
-      const next = parseSpanText(raw.value);
-      if (next.invalid) {
-        notice(`Couldn't read "${raw.value}". Try 2027-Q2, 2027-06, 2027-06-17 or 2027-06..2027-06-30.`, 5000);
-        raw.value = spanToString(span);
-        return;
-      }
-      apply(next);
-    };
-    raw.addEventListener('change', commitRaw);
-    when.appendChild(h('label', { class: 'tl-raw-row' }, h('span', null, 'In the note'), raw));
-    if (span.invalid) when.appendChild(h('div', { class: 'tl-panel-note is-warning' }, `The note says "${span.invalid}", which isn't a date Cairn can read.`));
-    this.panel.appendChild(when);
 
     // Stage
     const st = stage(item);
@@ -406,7 +416,43 @@ export class TimelineView extends View {
       h('button', { class: 'btn btn-small', type: 'button', onclick: () => new QuickAddModal(` +[[${app.vault.linkText(m.file)}]]`).open() }, icon('Plus', 13), 'Add task')));
   }
 
+  /** The When section of a phase that ends at a milestone: its own start, and the milestone as its end. */
+  private linkedWhen(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): HTMLElement {
+    const m = this.data.byPath.get(p.endsAt!) as Milestone;
+    const start = m.span.kind === 'none' ? (p.span.kind === 'none' ? null : p.span.start) : p.span.kind === 'period' ? p.span.start : null;
+    const apply = (span: Span) => void moveItem(this.data, p, span).catch((e) => notice(`Couldn't save the date: ${e}`));
+    const when = section('When', h('div', { class: 'tl-when-text' }, m.span.kind === 'none' ? `${start ? formatWhen(start) : 'No start yet'} to when ${m.title} is reached` : formatSpan(p.span)));
+    when.classList.add('tl-when');
+    when.append(
+      h('div', { class: 'tl-period-row' }, h('span', null, 'From'),
+        start
+          ? whenEditor(start, true, (w) => apply(pointSpan(w)))
+          : h('button', { class: 'btn btn-small', type: 'button', onclick: () => apply(pointSpan(windowOf('month', this.fallbackDay()))) }, 'Add a start')),
+      h('div', { class: 'tl-period-row' }, h('span', null, 'To'),
+        h('button', { class: 'tl-link tl-ends-at', type: 'button', title: 'Show this milestone', onclick: () => this.select(m.path) },
+          h('span', { class: `tl-glyph${m.span.exact ? '' : ' is-rough'}${m.reached ? ' is-reached' : ''}` }), m.title),
+        h('span', { class: 'tl-step-when' }, formatSpan(m.span, true))),
+      h('div', { class: 'tl-panel-note' }, `This phase ends when ${m.title} is reached. Move ${m.title} and the phase stretches with it.`));
+    return when;
+  }
+
   private phaseSections(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): void {
+    // Ends at: its own date, or a milestone.
+    const lane = this.data.lanes.find((l) => l.phases.includes(p));
+    const own = lane?.milestones ?? [];
+    const rest = this.data.milestones.filter((m) => !own.includes(m));
+    const option = (m: Milestone) => h('option', { value: m.path, selected: m.path === p.endsAt }, `${m.title} · ${formatSpan(m.span, true)}`);
+    const ends = h('select', { class: 'dropdown', 'aria-label': 'Ends at' },
+      h('option', { value: '', selected: !p.endsAt }, 'Its own date'),
+      ...(own.length ? [h('optgroup', { label: lane?.key ? lane.name : 'No project' }, ...own.map(option))] : []),
+      ...(rest.length ? [h('optgroup', { label: 'Other projects' }, ...rest.map(option))] : []));
+    ends.addEventListener('change', () => {
+      const m = ends.value ? this.data.byPath.get(ends.value) : null;
+      const done = m?.type === 'milestone' ? linkPhaseEnd(p, m) : unlinkPhaseEnd(this.data, p);
+      void done.catch((e) => notice(`Couldn't save: ${e}`));
+    });
+    this.panel.appendChild(section('Ends at', ends, p.endsAt ? null : h('div', { class: 'tl-panel-note' }, 'Pick the milestone this phase leads to, and its end follows that milestone. You can also drag the end of the bar onto it.')));
+
     const list = h('div', { class: 'tl-list' });
     for (const s of p.steps) {
       const linked = s.milestonePath ? this.data.byPath.get(s.milestonePath) : null;

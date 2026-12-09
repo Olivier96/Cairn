@@ -293,3 +293,65 @@ export function splitLeadingDate(text: string): { span: Span; rest: string } {
   }
   return { span: NO_SPAN, rest: text.trim() };
 }
+
+// ------------------------------------------------------------------ stretching bars
+
+/** The smallest kind of window that covers `from`..`to`, for a phase that ends "sometime in" a milestone's window. */
+export function coverWhen(from: number, to: number): When {
+  if (to <= from) return { precision: 'day', from, to: from };
+  const len = to - from + 1;
+  const precision: Precision = len <= 7 ? 'week' : len <= 31 ? 'month' : len <= 92 ? 'quarter' : len <= 184 ? 'half' : 'year';
+  return { precision, from, to };
+}
+
+/** When a phase that ends at this milestone ends: its day, its rough window, or the whole window of a period. */
+export function endWhenOf(span: Span): When | null {
+  if (span.kind === 'none' || !span.start) return null;
+  if (span.kind === 'point') return span.start;
+  return coverWhen(span.from, span.to);
+}
+
+export type Edge = 'start' | 'end';
+
+/** The two ends of a span; a single date is both. */
+function ends(span: Span): [When, When] | null {
+  if (span.kind === 'none' || !span.start) return null;
+  return [span.start, span.kind === 'period' && span.end ? span.end : span.start];
+}
+
+function join(a: When, b: When): Span {
+  return a.precision === b.precision && a.from === b.from ? pointSpan(a) : periodSpan(a, b);
+}
+
+/**
+ * Drag one end of a bar to `day`. An exact end snaps to the nearest day, or to
+ * the nearest week boundary when `unit` is 'week' (Mondays for a start,
+ * Sundays for an end). A rough end ("sometime in June") stays rough and moves
+ * a whole window at a time. The end never crosses the other end.
+ */
+export function stretchSpan(span: Span, edge: Edge, day: number, unit: 'day' | 'week'): Span {
+  const e = ends(span);
+  if (!e) return span;
+  const [s, t] = e;
+  const moving = edge === 'start' ? s : t;
+  let d = day;
+  if (moving.precision === 'day' && unit === 'week') {
+    const monday = d - ((dateOf(d).getUTCDay() + 6) % 7);
+    if (edge === 'start') d = d - monday < 4 ? monday : monday + 7;
+    else d = d - monday < 3 ? monday - 1 : monday + 6;
+  }
+  if (edge === 'start') d = Math.min(d, t.to);
+  else d = Math.max(d, s.from);
+  const w = windowOf(moving.precision === 'day' ? 'day' : moving.precision, d);
+  return edge === 'start' ? join(w, t) : join(s, w);
+}
+
+/** Make one end rough (the month it falls in) or exact (the outer day of its window). */
+export function toggleEdge(span: Span, edge: Edge): Span {
+  const e = ends(span);
+  if (!e) return span;
+  const [s, t] = e;
+  const moving = edge === 'start' ? s : t;
+  const w = moving.precision === 'day' ? windowOf('month', moving.from) : windowOf('day', edge === 'start' ? moving.from : moving.to);
+  return edge === 'start' ? join(w, t) : join(s, w);
+}

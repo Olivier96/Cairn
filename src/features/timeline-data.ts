@@ -4,7 +4,7 @@ import type { TFile } from '../core/vault';
 import type { FileMeta } from '../core/parse';
 import { parseLinkText, splitFrontmatter } from '../core/parse';
 import { tasks, projectLink } from './tasks';
-import { NO_SPAN, Span, spanFromProps, splitLeadingDate, whenToString } from './timeline-dates';
+import { NO_SPAN, Span, When, endWhenOf, periodSpan, pointSpan, shiftSpan, spanFromProps, splitLeadingDate, whenToString } from './timeline-dates';
 
 /**
  * The timeline is built from ordinary notes:
@@ -64,6 +64,8 @@ export interface Phase extends ItemBase {
   type: 'phase';
   steps: Step[];
   stepsDone: number;
+  /** The milestone this phase ends at (`end: "[[Beta live]]"`): its end follows that milestone's date. */
+  endsAt: string | null;
 }
 
 export type TimelineItem = Milestone | Phase;
@@ -101,6 +103,21 @@ function resolveRef(value: unknown, source: string): Ref | null {
   if (file && file.ext === 'md') return { key: file.path, name: file.basename, path: file.path };
   const name = parsed.display ?? parsed.link.split('/').pop() ?? parsed.link;
   return name ? { key: `name:${name.toLowerCase()}`, name, path: null } : null;
+}
+
+/** The link target when a property holds a wikilink (`"[[Beta live]]"`, or `[[Beta live]]` that YAML read as a list). */
+function linkValue(value: unknown): string | null {
+  let v: unknown = value;
+  while (Array.isArray(v) && v.length === 1) v = v[0];
+  if (Array.isArray(value) && typeof v === 'string') return parseLinkText(v).link || null;
+  if (typeof v !== 'string') return null;
+  const m = /^\s*\[\[([^\]]+)\]\]\s*$/.exec(v);
+  return m ? parseLinkText(m[1]).link || null : null;
+}
+
+/** The phase's own start, without the end it takes from a milestone. */
+function ownStart(span: Span): When | null {
+  return span.kind === 'none' ? null : span.start;
 }
 
 function isReached(fm: Record<string, unknown>): boolean {
@@ -161,6 +178,7 @@ export function collectTimeline(): TimelineData {
   const milestones: Milestone[] = [];
   const phases: Phase[] = [];
   const byPath = new Map<string, TimelineItem>();
+  const endLinks = new Map<Phase, string>();
 
   for (const [path, meta] of app.vault.meta) {
     const fm = (meta.frontmatter ?? {}) as Record<string, unknown>;
@@ -171,7 +189,10 @@ export function collectTimeline(): TimelineData {
     if (templates && path.startsWith(`${templates}/`)) continue;
     const file = app.vault.getFile(path);
     if (!file) continue;
-    const { span, dateKey } = spanFromProps(fm);
+    // A phase can end at a milestone: `end: "[[Beta live]]"`. Its own dates are read without that link.
+    const endLink = isPhase ? linkValue(fm.end ?? fm.until) : null;
+    const own = endLink ? { ...fm, end: undefined, until: undefined } : fm;
+    const { span, dateKey } = spanFromProps(own);
     const base = { path, file, title: typeof fm.title === 'string' && fm.title.trim() ? fm.title.trim() : file.basename, span, dateKey, project: resolveRef(fm.project ?? fm.projects, path) };
     if (isMilestone) {
       const phase = resolveRef(fm.phase, path);
@@ -180,10 +201,27 @@ export function collectTimeline(): TimelineData {
       byPath.set(path, m);
     } else {
       const steps = parseSteps(path, app.vault.content.get(path) ?? '', meta);
-      const p: Phase = { ...base, type: 'phase', steps, stepsDone: 0 };
+      const p: Phase = { ...base, type: 'phase', steps, stepsDone: 0, endsAt: null };
+      if (endLink) endLinks.set(p, endLink);
       phases.push(p);
       byPath.set(path, p);
     }
+  }
+
+  // Phases that end at a milestone take their end from it.
+  for (const [p, link] of endLinks) {
+    const file = app.vault.resolveLink(link, p.path);
+    const m = file ? byPath.get(file.path) : null;
+    if (m?.type !== 'milestone') {
+      p.span = { ...p.span, invalid: `[[${link}]]` };
+      continue;
+    }
+    p.endsAt = m.path;
+    m.phasePath ??= p.path;
+    const end = endWhenOf(m.span);
+    if (!end) continue;
+    const start = ownStart(p.span);
+    p.span = start ? periodSpan(start, end) : pointSpan(end);
   }
 
   // Bullets that link to a milestone note tie that milestone to the phase.
@@ -270,6 +308,44 @@ export async function setSpan(item: { path: string; dateKey: string }, span: Spa
     for (const k of ['start', 'end', 'from', 'until']) del(k);
     if (span.kind === 'none' || !span.start) del(item.dateKey);
     else doc.set(item.dateKey, whenToString(span.start));
+  });
+}
+
+/**
+ * Save a new date for an item. A phase that ends at a milestone keeps that
+ * link: only its start is written, and when the whole phase was dragged
+ * (`endDelta` days) the milestone moves along with it.
+ */
+export async function moveItem(data: TimelineData, item: TimelineItem, span: Span, endDelta = 0): Promise<void> {
+  if (item.type !== 'phase' || !item.endsAt) return setSpan(item, span);
+  const m = data.byPath.get(item.endsAt);
+  if (endDelta && m && m.span.kind !== 'none') await setSpan(m, shiftSpan(m.span, endDelta));
+  const start = span.kind === 'none' ? null : span.start;
+  await updateFrontmatter(item.path, (doc) => {
+    for (const k of [item.dateKey, 'from']) if (doc.has(k)) doc.delete(k);
+    if (start) doc.set('start', whenToString(start));
+    else if (doc.has('start')) doc.delete('start');
+  });
+}
+
+/** Make a phase end at a milestone: `end: "[[Beta live]]"`. Its start stays as it was. */
+export async function linkPhaseEnd(p: Phase, m: Milestone): Promise<void> {
+  const start = p.endsAt ? (p.span.kind === 'period' ? p.span.start : null) : p.span.kind === 'none' ? null : p.span.start;
+  await updateFrontmatter(p.path, (doc) => {
+    for (const k of [p.dateKey, 'from', 'until']) if (doc.has(k)) doc.delete(k);
+    if (start) doc.set('start', whenToString(start));
+    if (doc.has('end')) doc.delete('end');
+    doc.set('end', `[[${app.vault.linkText(m.file)}]]`);
+  });
+}
+
+/** Give a phase its own end again, on the date of the milestone it ended at. */
+export async function unlinkPhaseEnd(data: TimelineData, p: Phase): Promise<void> {
+  const m = p.endsAt ? data.byPath.get(p.endsAt) : null;
+  const end = !m || m.span.kind === 'none' ? null : m.span.kind === 'period' ? m.span.end : m.span.start;
+  await updateFrontmatter(p.path, (doc) => {
+    for (const k of ['end', 'until']) if (doc.has(k)) doc.delete(k);
+    if (end) doc.set(p.span.kind === 'period' ? 'end' : p.dateKey, whenToString(end));
   });
 }
 
