@@ -2,7 +2,7 @@ import { app } from '../app';
 import { debounce } from '../core/events';
 import { registerCodeBlock } from '../core/extensions';
 import { h, icon, clear } from '../ui/dom';
-import { showMenu, MenuEntry } from '../ui/menu';
+import { Menu, showMenu, MenuEntry } from '../ui/menu';
 import { Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { QuickAddModal } from './tasks-view';
@@ -296,7 +296,14 @@ export class TimelineView extends View {
         this.selected = phase.path;
         void linkPhaseEnd(phase, m).then(() => notice(`${phase.title} now ends at ${m.title}.`)).catch((e) => notice(`Couldn't link them: ${e}`));
       },
-      onAdd: (lane, day) => this.newItem({ type: 'milestone', project: lane.key ? lane.name : '', when: day == null ? '' : whenToString(windowOf('month', day)) }),
+      onAdd: (lane, day, anchor) => {
+        const init = { project: lane.key ? lane.name : '', when: day == null ? '' : whenToString(windowOf('month', day)) };
+        if (!anchor) return this.newItem({ type: 'milestone', ...init });
+        new Menu([
+          { title: `New milestone in ${lane.name}`, icon: 'Milestone', onClick: () => this.newItem({ type: 'milestone', ...init }) },
+          { title: `New phase in ${lane.name}`, icon: 'Rows3', onClick: () => this.newItem({ type: 'phase', ...init }) },
+        ]).showBelow(anchor);
+      },
     });
   }
 
@@ -331,7 +338,7 @@ export class TimelineView extends View {
           h('div', null, h('span', { class: 'tl-glyph is-reached' }), 'Reached'),
           h('div', null, h('span', { class: 'tl-chip-bar' }), 'Phase, with a dot for each step'),
           h('div', null, 'Drag a bar or milestone to move it, or drag its edge to stretch it. Double-click an edge to make it rough or exact. Drop the end of a phase on a milestone to make the phase end there.'),
-          h('div', null, 'Drag a "no date yet" chip onto a lane, or onto a month in the Agenda, to give it a month. Double-click a lane to add a milestone there.')),
+          h('div', null, 'Drag a "no date yet" chip onto a lane, or onto a month in the Agenda, to give it a month. The + next to a project adds a milestone or phase to it; double-clicking a lane adds a milestone in that month.')),
       );
       return;
     }

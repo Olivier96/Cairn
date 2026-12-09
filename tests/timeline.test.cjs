@@ -215,6 +215,13 @@ module.exports = async (t) => {
   t.check('making the start exact puts it on the first day', new RegExp(`start: ${startMonth}-01\\n`).test(await fm('TL/Loose phase.md')), await fm('TL/Loose phase.md'));
   await shot(page, 'timeline-phase-from-to');
 
+  await lane.locator('.tl-lane-add').click();
+  const addItems = await page.locator('.menu-item').allInnerTexts();
+  t.check('the lane\'s + asks: milestone or phase', addItems.some((x) => x.includes('New milestone in Apollo')) && addItems.some((x) => x.includes('New phase in Apollo')), addItems.join(', '));
+  await page.locator('.menu-item', { hasText: 'New phase in Apollo' }).click();
+  t.check('…and opens the phase form for that project', (await page.locator('.tl-new-modal .modal-title').innerText()) === 'New phase' && (await page.locator('.tl-new-modal input[aria-label="Project"]').inputValue()) === 'Apollo' && (await page.locator('.tl-new-modal input[aria-label="To"]').isVisible()));
+  await page.locator('.tl-new-modal button', { hasText: 'Cancel' }).click();
+
   await page.locator('.tl-toolbar .tl-switch button', { hasText: 'Agenda' }).click();
   await settle();
   const agenda = page.locator('.view-timeline:not([hidden]) .tl-agenda');

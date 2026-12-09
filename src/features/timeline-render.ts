@@ -24,7 +24,8 @@ export interface LaneOptions {
   onMove?: (item: TimelineItem, span: Span, endDelta?: number) => void;
   /** A phase's end was dropped on a milestone: make the phase end there. */
   onLink?: (phase: Phase, milestone: Milestone) => void;
-  onAdd?: (lane: Lane, day: number | null) => void;
+  /** Add something to a lane: from its + button (`anchor` is the button) or by double-clicking at `day`. */
+  onAdd?: (lane: Lane, day: number | null, anchor?: HTMLElement) => void;
 }
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -165,7 +166,10 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
     const reached = lane.milestones.filter((m) => m.reached).length;
     const head = h('div', { class: 'tl-lane-head' }, name,
       h('span', { class: 'tl-lane-meta' }, `${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} · ${exact} exact${reached ? ` · ${reached} reached` : ''}`));
-    if (!o.compact && o.onAdd) head.appendChild(h('button', { class: 'clickable-icon tl-lane-add', type: 'button', title: `Add a milestone to ${lane.name}`, 'aria-label': `Add a milestone to ${lane.name}`, onclick: () => o.onAdd!(lane, null) }, icon('Plus', 14)));
+    if (!o.compact && o.onAdd) {
+      const add: HTMLElement = h('button', { class: 'clickable-icon tl-lane-add', type: 'button', title: `Add a milestone or phase to ${lane.name}`, 'aria-label': `Add a milestone or phase to ${lane.name}`, onclick: () => o.onAdd!(lane, null, add) }, icon('Plus', 14));
+      head.appendChild(add);
+    }
     laneEl.appendChild(head);
 
     const track = h('div', { class: 'tl-track' });

@@ -88,7 +88,7 @@ Dates go in `date` (or `start` and `end` for a period) and can be as exact as yo
 | `2027-06-17` | An exact day |
 | `start: 2027-06` and `end: 2027-06-30` | A period that starts sometime in June and ends on the 30th. Either end can be rough. |
 
-Rough dates are drawn as dashed bars, exact days as diamonds, and a period fades at whichever end is rough. Select anything to sharpen its date in the side panel, mark it reached, or tick off steps. A phase gets a **From** and a **To** there (and in the New phase form), each as rough or exact as you know it.
+Rough dates are drawn as dashed bars, exact days as diamonds, and a period fades at whichever end is rough. Select anything to sharpen its date in the side panel, mark it reached, or tick off steps. A phase gets a **From** and a **To** there (and in the New phase form), each as rough or exact as you know it. To add to a project, click the **+** next to its name and pick milestone or phase.
 
 On the lanes you can drag a bar or milestone to move it, or drag either end of a bar to stretch it. An exact end snaps to whole weeks in the Year and Half views and to days in the Quarter view; a rough end stays rough and moves a month (or quarter, or week) at a time. Double-click an end to switch it between rough and exact. Items with no date yet can be dragged from the lane's tray onto the lane, or in the Agenda onto a month (or a quarter heading for "sometime that quarter"). Empty months show up there as faint slots for this. If you also open the vault in Obsidian and want its date picker to stay happy, keep rough dates in a property called `when` instead of `date`; Cairn reads either.
 
