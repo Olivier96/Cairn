@@ -7,7 +7,7 @@ const fsp = fs.promises;
 
 let win = null;
 let root = null; // absolute path of the open vault
-let watcher = null;
+let watchers = new Map(); // folder (relative, '' = vault root) -> fs.FSWatcher
 let closing = false;
 
 // ---------------------------------------------------------------- offline lock
@@ -85,20 +85,67 @@ async function walk(dir, prefix, out) {
   );
 }
 
+const IGNORED = /(^|[\\/])\.(git|cairn|trash)([\\/]|$)/;
+
+function stopWatching() {
+  for (const w of watchers.values()) w.close();
+  watchers = new Map();
+}
+
 function startWatching() {
-  if (watcher) watcher.close();
-  watcher = null;
+  stopWatching();
   if (!root) return;
+  const vault = root;
+  const mine = watchers;
   let timer = null;
-  try {
-    watcher = fs.watch(root, { recursive: true }, (_event, file) => {
-      if (file && /(^|[\\/])\.(git|cairn|trash)([\\/]|$)/.test(file)) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => win && !win.isDestroyed() && win.webContents.send('fs:changed'), 300);
-    });
-  } catch {
-    // Recursive watching isn't available everywhere; the app also rescans on focus.
+  const changed = (file) => {
+    if (file && IGNORED.test(file)) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => win && !win.isDestroyed() && win.webContents.send('fs:changed'), 300);
+  };
+  if (process.platform !== 'linux') {
+    try {
+      mine.set('', fs.watch(vault, { recursive: true }, (_event, file) => changed(file)));
+    } catch {
+      // Recursive watching isn't available everywhere; the app also rescans on focus.
+    }
+    return;
   }
+  // On Linux, Node's recursive watching follows each file and loses one as soon as
+  // it is saved (written to a temp file, then renamed over the old one): later edits
+  // from other programs went unnoticed. Watching every folder sees them all.
+  const unwatch = (rel) => {
+    for (const [key, w] of mine) {
+      if (key === rel || key.startsWith(`${rel}/`)) {
+        w.close();
+        mine.delete(key);
+      }
+    }
+  };
+  const watchTree = async (rel) => {
+    if (watchers !== mine || mine.has(rel) || (rel && IGNORED.test(rel))) return;
+    let w;
+    try {
+      w = fs.watch(rel ? path.join(vault, rel) : vault, (event, name) => {
+        const child = name ? (rel ? `${rel}/${name}` : String(name)) : rel;
+        changed(child);
+        // A folder appeared (created or moved in) or went away.
+        if (event === 'rename' && name) {
+          fsp.stat(path.join(vault, child)).then(
+            (st) => st.isDirectory() && watchTree(child),
+            () => unwatch(child),
+          );
+        }
+      });
+    } catch {
+      return;
+    }
+    w.on('error', () => unwatch(rel));
+    mine.set(rel, w);
+    const entries = await fsp.readdir(rel ? path.join(vault, rel) : vault, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) if (e.isDirectory()) await watchTree(rel ? `${rel}/${e.name}` : e.name);
+  };
+  void watchTree('');
 }
 
 async function openVault(dir) {
@@ -342,7 +389,7 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
   app.on('window-all-closed', () => {
-    if (watcher) watcher.close();
+    stopWatching();
     app.quit();
   });
 }

@@ -180,6 +180,7 @@ module.exports = async (t) => {
   await page.locator('.tl-new-modal input[aria-label="When"]').fill('2031-11');
   t.check('the form says how it read the date', (await page.locator('.tl-new-modal .tl-panel-note').innerText()).includes('November 2031'));
   await page.locator('.tl-new-modal button', { hasText: 'Create' }).click();
+  await page.waitForFunction(() => window.cairn.vault.getFile('Milestones/Created one.md'), null, { timeout: 5000 }).catch(() => {});
   await settle();
   const created = (await fileText(page, 'Milestones/Created one.md')) ?? '';
   t.check('a new milestone becomes a note with tag, project and date', /tags: \[milestone\]/.test(created) && created.includes('project: "[[Apollo]]"') && /date: 2031-11/.test(created) && (await page.locator('.tl-ms[data-path="Milestones/Created one.md"]').count()) === 1, created);
@@ -192,6 +193,7 @@ module.exports = async (t) => {
   await page.locator('.tl-new-modal input[aria-label="To"]').fill('2031-10-15');
   t.check('a new phase asks for a start and an end', (await page.locator('.tl-new-modal .tl-panel-note').innerText()).includes('Oct 15'));
   await page.locator('.tl-new-modal button', { hasText: 'Create' }).click();
+  await page.waitForFunction(() => window.cairn.vault.getFile('Milestones/Testing phase.md'), null, { timeout: 5000 }).catch(() => {});
   await settle();
   const newPhase = (await fileText(page, 'Milestones/Testing phase.md')) ?? '';
   t.check('…and saves them as start and end', /tags: \[phase\]/.test(newPhase) && /start: 2031-09\n/.test(newPhase) && /end: 2031-10-15\n/.test(newPhase), newPhase);
