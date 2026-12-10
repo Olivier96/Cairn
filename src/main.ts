@@ -194,6 +194,13 @@ async function openVault(fs: FsAdapter): Promise<void> {
   // Pick up changes made outside the app (sync tools, another editor…).
   const refresh = debounce(() => void vault.refresh(), 400);
   fs.onExternalChange?.(refresh);
+  // A graphics process crash makes the window flash black; say what can be done about it (once).
+  let toldGraphics = false;
+  window.cairnNative?.onGraphicsCrash?.(() => {
+    if (toldGraphics) return;
+    toldGraphics = true;
+    notice('The graphics driver stopped responding and was restarted, which makes the window flash. If it keeps happening, turn off Hardware acceleration in Settings → Appearance.', 15000);
+  });
   window.addEventListener('focus', refresh);
 
   app.on('save-error', (path: string, e: unknown) => notice(`Couldn't save ${path}: ${e}`, 8000));

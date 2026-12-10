@@ -86,6 +86,20 @@ async function main(t) {
   const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).slice(0, 3).map((v) => Number(v).toString(16).padStart(2, '0')).join(''));
   t.check('the window background matches the theme (no flash of another colour on resize)', colours.toLowerCase().replace('#', '').endsWith(bodyBg), `${colours} vs #${bodyBg}`);
 
+  // Hardware acceleration (Settings → Appearance): kept for this computer, applied at the next start.
+  await page.evaluate(() => window.cairn.commands.run('settings'));
+  const hw = page.locator('.settings-modal [role="switch"][aria-label="Hardware acceleration"]');
+  await hw.waitFor({ timeout: 3000 });
+  t.check('Settings has a Hardware acceleration switch, on by default', (await hw.getAttribute('aria-checked')) === 'true' && !(await page.locator('.graphics-restart').isVisible()));
+  await hw.click();
+  await page.waitForTimeout(300);
+  const cfgAfter = JSON.parse(fs.readFileSync(path.join(userData, 'cairn-config.json'), 'utf8'));
+  t.check('turning it off is saved for this computer and offers a restart', cfgAfter.hardwareAcceleration === false && (await page.locator('.graphics-restart').isVisible()) && (await page.locator('.graphics-state').innerText()).includes('Restart'), JSON.stringify(cfgAfter));
+  await hw.click();
+  await page.waitForTimeout(300);
+  t.check('…and turning it back on needs no restart', JSON.parse(fs.readFileSync(path.join(userData, 'cairn-config.json'), 'utf8')).hardwareAcceleration === true && !(await page.locator('.graphics-restart').isVisible()));
+  await page.keyboard.press('Escape');
+
   // Export to PDF (stub the save dialog to a temp path)
   const pdfPath = path.join(tmp, 'Home.pdf');
   await electronApp.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, pdfPath);
@@ -143,6 +157,23 @@ async function main(t) {
   t.check('net-log: zero DNS lookups, connections or web requests', net.length === 0 && remote.length === 0, JSON.stringify(net) + ' ' + remote.join(', '));
   const obsidianAfter = fs.readdirSync(path.join(vault, '.obsidian')).map((f) => `${f}:${fs.statSync(path.join(vault, '.obsidian', f)).mtimeMs}`).join();
   t.check('.obsidian folder left untouched', obsidianBefore === obsidianAfter);
+
+  // With hardware acceleration off, the app starts without the graphics card and says so.
+  const cfg = JSON.parse(fs.readFileSync(path.join(userData, 'cairn-config.json'), 'utf8'));
+  fs.writeFileSync(path.join(userData, 'cairn-config.json'), JSON.stringify({ ...cfg, hardwareAcceleration: false }));
+  const soft = await playwright()._electron.launch({
+    executablePath: require(path.join(__dirname, '..', 'node_modules', 'electron')),
+    args: ['--no-sandbox', path.join(__dirname, '..')],
+    env: { ...process.env, CAIRN_USER_DATA: userData },
+  });
+  const softPage = await soft.firstWindow();
+  await softPage.waitForSelector('.app-container', { timeout: 20000 });
+  const accel = await soft.evaluate(({ app }) => String(app.getGPUFeatureStatus().gpu_compositing).startsWith('enabled'));
+  await softPage.evaluate(() => window.cairn.commands.run('settings'));
+  await softPage.locator('.graphics-state').waitFor({ timeout: 3000 });
+  const softState = await softPage.locator('.graphics-state').innerText();
+  t.check('with it off, Cairn starts without the graphics card', accel === false && softState.includes('off') && (await softPage.locator('.settings-modal [role="switch"][aria-label="Hardware acceleration"]').getAttribute('aria-checked')) === 'false', `${accel} ${softState}`);
+  await soft.close();
 }
 
 module.exports = main;

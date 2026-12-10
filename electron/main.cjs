@@ -43,6 +43,20 @@ function saveConfig(cfg) {
   fs.mkdirSync(path.dirname(configPath()), { recursive: true });
   fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2));
 }
+
+// ---------------------------------------------------------------- graphics
+// Some graphics drivers (often with a dock, a very large screen or two graphics chips)
+// lose the window's picture between frames: it flashes black and only the parts that
+// just changed are drawn again. Settings → Appearance → Hardware acceleration turns
+// the graphics card off for Cairn, which then draws on the processor instead.
+const startedWithoutGpu = loadConfig().hardwareAcceleration === false;
+if (startedWithoutGpu) app.disableHardwareAcceleration();
+let gpuCrashes = 0;
+app.on('child-process-gone', (_event, details) => {
+  if (details.type !== 'GPU' || details.reason === 'clean-exit') return;
+  gpuCrashes += 1;
+  if (win && !win.isDestroyed()) win.webContents.send('gpu:crashed', gpuCrashes);
+});
 function remember(dir) {
   const cfg = loadConfig();
   cfg.recent = [dir, ...(cfg.recent || []).filter((p) => p !== dir)].slice(0, 10);
@@ -272,12 +286,34 @@ handle('file:saveAs', async (opts, data) => {
 handle('net:status', async () => ({ blocked: blocked.slice(-50), layers: ['dns', 'proxy', 'request-filter', 'csp'] }));
 ipcMain.on('win:background', (event, color) => {
   if (!win || event.sender !== win.webContents || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return;
-  win.setBackgroundColor(color);
   const cfg = loadConfig();
+  if (cfg.background === color && win.getBackgroundColor().toLowerCase().endsWith(color.slice(1).toLowerCase())) return;
+  win.setBackgroundColor(color);
   if (cfg.background !== color) {
     cfg.background = color;
     saveConfig(cfg);
   }
+});
+handle('gpu:get', async () => {
+  const status = app.getGPUFeatureStatus();
+  return {
+    wanted: loadConfig().hardwareAcceleration !== false,
+    active: !startedWithoutGpu,
+    card: String(status.gpu_compositing).startsWith('enabled'),
+    crashes: gpuCrashes,
+  };
+});
+handle('gpu:set', async (on) => {
+  const cfg = loadConfig();
+  cfg.hardwareAcceleration = !!on;
+  saveConfig(cfg);
+});
+// Restart the app (after a setting that only applies at start). Closing goes through the
+// usual path, so unsaved edits are flushed first.
+ipcMain.on('app:relaunch', (event) => {
+  if (!win || event.sender !== win.webContents) return;
+  app.relaunch();
+  win.close();
 });
 ipcMain.on('app:ready-to-close', () => {
   closing = true;

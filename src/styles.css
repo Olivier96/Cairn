@@ -712,6 +712,9 @@ mark.fuzzy-match { background: none; color: var(--accent-strong); font-weight: 6
 .setting-info { flex: 1; }
 .setting-name { font-size: 14px; }
 .setting-desc { font-size: 12px; color: var(--text-muted); margin-top: 3px; line-height: 1.45; }
+.graphics-control { display: flex; align-items: center; gap: 10px; }
+.graphics-control .graphics-restart[hidden] { display: none; }
+.graphics-state { color: var(--text-normal); }
 .setting-control { flex-shrink: 0; display: flex; align-items: center; }
 .setting-control .text-input { width: 220px; }
 .range-wrap { display: flex; gap: 8px; align-items: center; }

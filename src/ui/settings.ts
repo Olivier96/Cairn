@@ -21,12 +21,16 @@ export function applyAppearance(s: Settings): void {
 }
 
 /** In the desktop app, give the window the page's background colour (it shows while resizing or repainting). */
+let sentBackground = '';
 function syncWindowBackground(): void {
   const native = window.cairnNative;
   if (!native?.setBackground) return;
   const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
   if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return;
-  native.setBackground(`#${m.slice(0, 3).map((v) => Math.round(Number(v)).toString(16).padStart(2, '0')).join('')}`);
+  const hex = `#${m.slice(0, 3).map((v) => Math.round(Number(v)).toString(16).padStart(2, '0')).join('')}`;
+  if (hex === sentBackground) return;
+  sentBackground = hex;
+  native.setBackground(hex);
 }
 
 export class SettingsModal extends Modal {
@@ -131,9 +135,49 @@ export class SettingsModal extends Modal {
     this.row(el, 'Text font', 'Any font installed on this computer, e.g. "Georgia". Leave empty for the default.', this.text(() => s.editorFont, (v) => (s.editorFont = v), 'Default'));
     this.row(el, 'Readable line length', 'Limit the width of notes so long lines are easier to read.', this.toggle(() => s.readableLineWidth, (v) => (s.readableLineWidth = v)));
     this.row(el, 'Show inline title', 'Show the file name as an editable title at the top of each note.', this.toggle(() => s.showInlineTitle, (v) => (s.showInlineTitle = v)));
+    this.graphics(el);
     const snippets = h('div', { class: 'snippet-settings' });
     el.appendChild(snippets);
     void renderSnippetSettings(snippets, (name, desc, control) => this.row(snippets, name, desc, control));
+  }
+
+  /** Desktop app only: let the graphics card draw the window, or not (some drivers make it flash black). */
+  private graphics(el: HTMLElement): void {
+    const native = window.cairnNative;
+    if (!native?.graphics || !native.setGraphics) return;
+    const slot = h('div', { class: 'graphics-setting' });
+    el.appendChild(slot);
+    void native.graphics().then((g) => {
+      let wanted = g.wanted;
+      const sw = h('div', { class: `toggle${wanted ? ' is-on' : ''}`, role: 'switch', tabindex: '0', 'aria-label': 'Hardware acceleration' });
+      const restart = h('button', { class: 'btn btn-small mod-cta graphics-restart', onclick: () => native.relaunch?.() }, 'Restart Cairn');
+      const state = h('div', { class: 'setting-desc graphics-state' });
+      const show = () => {
+        sw.classList.toggle('is-on', wanted);
+        sw.setAttribute('aria-checked', String(wanted));
+        const pending = wanted !== g.active;
+        restart.hidden = !pending || !native.relaunch;
+        state.textContent = pending
+          ? `Restart Cairn to turn it ${wanted ? 'on' : 'off'}.`
+          : `Right now: ${!g.active ? 'off, the processor draws the window' : g.card ? 'on, the graphics card draws the window' : "on, but this computer's graphics driver can't be used, so the processor draws the window"}.` +
+            (g.crashes ? ` The graphics process has crashed ${g.crashes === 1 ? 'once' : `${g.crashes} times`} since Cairn started.` : '');
+      };
+      const flip = () => {
+        wanted = !wanted;
+        show();
+        void native.setGraphics!(wanted);
+      };
+      sw.addEventListener('click', flip);
+      sw.addEventListener('keydown', (e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          flip();
+        }
+      });
+      show();
+      this.row(slot, 'Hardware acceleration', 'Uses the graphics card to draw the window. Turn it off if the window flickers or flashes black: some graphics drivers, docks and very large screens lose the picture between frames. Applies to this computer, after a restart.', h('div', { class: 'graphics-control' }, restart, sw));
+      slot.querySelector('.setting-info')?.appendChild(state);
+    }, () => slot.remove());
   }
 
   private editor(el: HTMLElement): void {

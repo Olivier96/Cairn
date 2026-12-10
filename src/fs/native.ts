@@ -22,6 +22,12 @@ export interface NativeApi {
   saveAs?(opts: { name: string; ext: 'png' | 'svg' | 'pdf'; title?: string }, data: Uint8Array): Promise<string | null>;
   /** Match the window's own background to the page's, so repaints don't flash another colour. */
   setBackground?(color: string): void;
+  /** Hardware acceleration: wanted (applies at the next start), on now, whether the graphics card really draws, and how often its process crashed. */
+  graphics?(): Promise<{ wanted: boolean; active: boolean; card: boolean; crashes: number }>;
+  setGraphics?(on: boolean): Promise<void>;
+  /** Restart the app; unsaved edits are flushed first. */
+  relaunch?(): void;
+  onGraphicsCrash?(cb: (count: number) => void): void;
   networkStatus?(): Promise<{ blocked: { url: string; time: number }[]; layers: string[] }>;
   platform: string;
 }

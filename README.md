@@ -39,6 +39,8 @@ The GitHub build below always includes diagrams. Use `package:mac` or `package:l
 
 No Node.js on your work computer? Push this project to a GitHub repository and run the **Build portable apps** workflow (Actions tab → Run workflow). It produces downloadable Windows, macOS and Linux folders plus the single HTML file.
 
+**Window flickers or flashes black?** Some graphics drivers (often with a dock, a very large screen or a laptop with two graphics chips) lose the window's picture between frames, so it goes black and only the parts that just changed are drawn again. Turn off **Settings → Appearance → Hardware acceleration** and click **Restart Cairn**. Cairn then draws on the processor instead. The setting is kept for that computer, not in the vault. If the window is too broken to reach Settings, start it once with `Cairn.exe --disable-gpu`.
+
 To run from source while developing:
 
 ```bash

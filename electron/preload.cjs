@@ -20,6 +20,12 @@ contextBridge.exposeInMainWorld('cairnNative', {
   exportPdf: (opts) => ipcRenderer.invoke('pdf:export', opts),
   saveAs: (opts, data) => ipcRenderer.invoke('file:saveAs', opts, data),
   setBackground: (color) => ipcRenderer.send('win:background', color),
+  graphics: () => ipcRenderer.invoke('gpu:get'),
+  setGraphics: (on) => ipcRenderer.invoke('gpu:set', !!on),
+  relaunch: () => ipcRenderer.send('app:relaunch'),
+  onGraphicsCrash: (cb) => {
+    ipcRenderer.on('gpu:crashed', (_e, n) => cb(n));
+  },
   onChange: (cb) => {
     ipcRenderer.on('fs:changed', () => cb());
   },
