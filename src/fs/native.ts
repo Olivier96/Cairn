@@ -18,6 +18,8 @@ export interface NativeApi {
   openExternal(url: string): Promise<void>;
   onBeforeClose?(cb: () => Promise<void>): void;
   exportPdf?(opts: { name: string; pageSize: string; landscape: boolean }): Promise<string | null>;
+  /** Ask where to save a file (a native dialog) and write it there. Resolves to the path, or null if cancelled. */
+  saveAs?(opts: { name: string; ext: 'png' | 'svg' | 'pdf'; title?: string }, data: Uint8Array): Promise<string | null>;
   networkStatus?(): Promise<{ blocked: { url: string; time: number }[]; layers: string[] }>;
   platform: string;
 }

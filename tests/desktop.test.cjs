@@ -82,6 +82,24 @@ async function main(t) {
   const pdf = fs.existsSync(pdfPath) ? fs.readFileSync(pdfPath) : Buffer.alloc(0);
   t.check('Export to PDF writes a real PDF', pdf.slice(0, 5).toString() === '%PDF-' && pdf.length > 5000, `${pdf.length} bytes`);
 
+  // Timeline export: a PNG through the native save dialog, and a PDF of the plan.
+  await page.evaluate(() => window.cairn.vault.create('Launch.md', '---\ntags: [milestone]\nproject: "[[Site]]"\ndate: 2031-05-14\n---\n'));
+  const pngPath = path.join(tmp, 'Plan.png');
+  await electronApp.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, pngPath);
+  await page.evaluate(() => window.cairn.commands.run('timeline-export-png'));
+  await page.locator('.tl-export-modal .tl-export-where').selectOption('file');
+  await page.locator('.tl-export-modal button', { hasText: 'Export' }).click();
+  for (let i = 0; i < 30 && !fs.existsSync(pngPath); i++) await page.waitForTimeout(200);
+  const png = fs.existsSync(pngPath) ? fs.readFileSync(pngPath) : Buffer.alloc(0);
+  t.check('Timeline: Export as image saves a PNG where you choose', png.slice(1, 4).toString() === 'PNG' && png.length > 10000, `${png.length} bytes`);
+  const tlPdfPath = path.join(tmp, 'Plan.pdf');
+  await electronApp.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, tlPdfPath);
+  await page.evaluate(() => window.cairn.commands.run('timeline-export-pdf'));
+  await page.locator('.tl-export-modal button', { hasText: 'Export' }).click();
+  for (let i = 0; i < 30 && !fs.existsSync(tlPdfPath); i++) await page.waitForTimeout(200);
+  const tlPdf = fs.existsSync(tlPdfPath) ? fs.readFileSync(tlPdfPath) : Buffer.alloc(0);
+  t.check('Timeline: Export to PDF writes a real PDF', tlPdf.slice(0, 5).toString() === '%PDF-' && tlPdf.length > 5000, `${tlPdf.length} bytes`);
+
   // Network lock
   await page.evaluate(async () => {
     await window.cairn.workspace.openFile('Hostile.md');

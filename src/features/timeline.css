@@ -365,3 +365,31 @@ button.tl-list-row:hover { background: var(--bg-hover); }
   .tl-main { overflow: visible; flex: none; }
   .tl-panel { width: auto; border-left: none; border-top: 1px solid var(--border); overflow: visible; }
 }
+
+/* Keyboard */
+.tl-legend > .tl-keys { display: block; }
+.tl-keys kbd { display: inline-block; min-width: 1.4em; margin: 0 2px; padding: 0 4px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-secondary); font: inherit; font-size: 11px; line-height: 16px; text-align: center; }
+.tl-phase:focus-visible, .tl-ms:focus-visible, .tl-chip:focus-visible, .tl-agenda-row:focus-visible, .tl-feed-title:focus-visible, .tl-lane-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tl-ms:focus-visible { border-radius: 12px; }
+
+/* Export */
+.tl-export-what { margin: 0 0 10px; font-size: 13px; color: var(--text-muted); }
+.tl-export-modal .text-input { width: 60%; }
+.tl-print-page svg { display: block; width: 100%; height: auto; }
+.tl-print-page + .tl-print-page { break-before: page; }
+.tl-print-summary { margin-top: 14px; }
+.tl-print-summary h2 { margin: 0 0 8px; font-size: 14pt; }
+.tl-sum { width: 100%; border-collapse: collapse; font-size: 9.5pt; line-height: 1.4; }
+.tl-sum th { text-align: left; font-weight: 600; color: #55595f; border-bottom: 1.5px solid #cfd2d7; padding: 4px 8px 4px 0; }
+.tl-sum td { vertical-align: top; border-bottom: 1px solid #dfe1e4; padding: 6px 8px 6px 0; }
+.tl-sum tr { break-inside: avoid; }
+.tl-sum ul { margin: 0; padding-left: 1.1em; }
+.tl-sum-name { font-weight: 600; }
+.tl-sum-sub { color: #55595f; font-size: 0.92em; }
+.tl-sum-ok { color: #8a8e95; }
+.tl-sum-status { --s: #55595f; display: inline-block; padding: 0 7px; border-radius: 999px; border: 1px solid var(--s); color: var(--s); font-weight: 600; white-space: nowrap; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.tl-sum-status.is-auto { border-style: dashed; }
+.tl-sum-status.is-on-track { --s: #2f9a56; }
+.tl-sum-status.is-at-risk { --s: #c98314; }
+.tl-sum-status.is-off-track { --s: #d64545; }
+.tl-sum-status.is-done { --s: color-mix(in srgb, var(--accent) 80%, black); }

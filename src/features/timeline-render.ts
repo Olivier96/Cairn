@@ -140,7 +140,7 @@ export function slipWords(slip: { days: number; was: { precision: Precision }; n
 }
 
 /** "was Mar" next to something that moved off its first date. */
-function wasLabel(item: TimelineItem): string {
+export function wasLabel(item: TimelineItem): string {
   const slip = slipOf(item);
   return slip ? `was ${formatWhen(slip.was, true)}` : '';
 }

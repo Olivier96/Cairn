@@ -6,15 +6,19 @@ import { Menu, showMenu, MenuEntry } from '../ui/menu';
 import { Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { QuickAddModal } from './tasks-view';
-import { addStep, collectTimeline, createItem, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, PROJECT_STATUS_LABEL, ProjectStatus, pushPhase, recordBaselines, setAfter, setBaseline, setProjectDates, setProjectStatus, setReached, settleAfter, slipOf, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor } from './timeline-data';
+import { addStep, collectTimeline, createItem, keepAfter, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, PROJECT_STATUS_LABEL, ProjectStatus, pushPhase, recordBaselines, setAfter, setBaseline, setProjectDates, setProjectStatus, setReached, settleAfter, slipOf, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor } from './timeline-data';
 import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, formatWhen, parseSpanText, parseWhen, parts, periodSpan, pointSpan, shiftSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
 import { isOverdue, makeWindow, milestoneRel, nextUp, PHASE_STATE_LABEL, phaseRel, phaseState, planSharpness, projectHealth, projectRange, rangeText, renderAgenda, renderLanes, slipWords, stage, statusPill, ViewWindow } from './timeline-render';
 import { renderFeed } from './timeline-feed';
+import { TimelineExportModal } from './timeline-export';
 import { timelineHistory } from './timeline-undo';
 import { tasks } from './tasks';
 import './timeline.css';
 
 type Mode = 'lanes' | 'agenda' | 'feed';
+/** How far Shift+arrow moves something, in steps of its own exactness: a week of days, a quarter of months… */
+const BIG_STEP: Record<Precision, number> = { day: 7, week: 4, month: 3, quarter: 2, half: 2, year: 1 };
+const MONTHS_IN: Record<Precision, number> = { day: 0, week: 0, month: 1, quarter: 3, half: 6, year: 12 };
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Open the year that has something coming up: this year if it does, else the year of the next dated item. */
@@ -110,6 +114,8 @@ export class TimelineView extends View {
   feedLane: string | null = null;
   /** A milestone just marked reached in the Feed, for a little pop. */
   private celebrate: string | null = null;
+  /** The selection last changed from the keyboard, so the selected item gets focus again once redrawn. */
+  private keyNav = false;
   data: TimelineData;
   private toolbar: HTMLElement;
   private main: HTMLElement;
@@ -147,6 +153,10 @@ export class TimelineView extends View {
       if (this.visible && this.mode === 'lanes' && Math.abs(w - this.lastWidth) > 2) this.renderMain();
     });
     this.ro.observe(this.main);
+    const onKey = (e: KeyboardEvent) => this.onKey(e);
+    window.addEventListener('keydown', onKey);
+    this.unsubs.push(() => window.removeEventListener('keydown', onKey));
+    this.el.addEventListener('mousedown', () => (this.keyNav = false));
   }
 
   getTitle(): string {
@@ -281,6 +291,165 @@ export class TimelineView extends View {
     this.renderToolbar();
     this.renderMain();
     this.renderPanel();
+    if (this.keyNav) this.focusSelected();
+  }
+
+  // ------------------------------------------------------------------ keyboard
+
+  /** What ↑ and ↓ step through, in the order it's shown: in Lanes each project, then its items by date. */
+  private keyOrder(): string[] {
+    if (this.mode !== 'lanes') {
+      const sel = this.mode === 'agenda' ? '.tl-agenda-row:not(.is-step)[data-path]' : '.tl-feed-item[data-path]';
+      return [...this.content.querySelectorAll<HTMLElement>(sel)].map((el) => el.dataset.path!);
+    }
+    const w = this.win;
+    const out: string[] = [];
+    for (const lane of this.data.lanes) {
+      if (this.hidden.has(lane.key)) continue;
+      if (lane.key) out.push(`lane:${lane.key}`);
+      const items: TimelineItem[] = [...lane.phases, ...lane.milestones];
+      const shown = items.filter((i) => i.span.kind !== 'none' && i.span.to >= w.start && i.span.from <= w.end);
+      shown.sort((a, b) => a.span.from - b.span.from || (a.type === b.type ? 0 : a.type === 'phase' ? -1 : 1));
+      out.push(...shown.map((i) => i.path), ...items.filter((i) => i.span.kind === 'none').map((i) => i.path));
+    }
+    return out;
+  }
+
+  /** Arrow keys, Enter, Space and Escape on the timeline. Typing in a field, a dialog or another pane is left alone. */
+  private onKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (!this.visible || this.el.hidden || app.workspace.activeLeaf?.view !== this) return;
+    if (document.querySelector('.modal-backdrop, .menu')) return;
+    const focus = document.activeElement as HTMLElement | null;
+    if (focus && focus !== document.body && !this.el.contains(focus)) return;
+    if (focus?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    // Enter and Space on a button (Today, New…) press that button.
+    const onButton = !!focus?.closest('button, a[href], [role="button"]') && !focus?.closest('[data-path], .tl-lane-name');
+    const sel = this.selected;
+    const item = sel ? this.data.byPath.get(sel) ?? null : null;
+    switch (e.key) {
+      case 'ArrowDown':
+      case 'ArrowUp': {
+        const order = this.keyOrder();
+        if (!order.length) return;
+        const i = sel ? order.indexOf(sel) : -1;
+        const next = e.key === 'ArrowDown' ? (i < 0 ? 0 : Math.min(order.length - 1, i + 1)) : i < 0 ? order.length - 1 : Math.max(0, i - 1);
+        this.keyNav = true;
+        if (order[next] === sel) this.focusSelected();
+        else this.pick(order[next]);
+        break;
+      }
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        if (!item) return;
+        this.nudge(item, e.key === 'ArrowRight' ? 1 : -1, e.shiftKey);
+        break;
+      case 'Enter': {
+        if (onButton || !sel) return;
+        const lane = sel.startsWith('lane:') ? this.data.lanes.find((l) => `lane:${l.key}` === sel) : null;
+        if (lane?.path) openNote(lane.path);
+        else if (item) openNote(item.path);
+        else return;
+        break;
+      }
+      case ' ':
+        if (onButton || item?.type !== 'milestone') return;
+        this.keyNav = true;
+        this.markReached(item, !item.reached);
+        break;
+      case 'Escape':
+        if (!sel) return;
+        this.keyNav = false;
+        this.select(null);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /** Select a project head or an item from the keyboard, bringing it into view. */
+  private pick(key: string): void {
+    if (key.startsWith('lane:')) {
+      const lane = this.data.lanes.find((l) => `lane:${l.key}` === key);
+      if (lane) this.selectLane(lane);
+    } else this.reveal(key);
+  }
+
+  /** Move the selected item one step of its own exactness: a day, a week, a month… (Shift: a week, 4 weeks, a quarter…). */
+  private nudge(item: TimelineItem, dir: 1 | -1, big: boolean): void {
+    const w = item.span.kind === 'none' ? null : item.span.start;
+    if (!w) {
+      notice(`${item.title} has no date yet. Drag it onto the timeline, or give it one in the details.`);
+      return;
+    }
+    const steps = big ? BIG_STEP[w.precision] : 1;
+    let to = w;
+    for (let k = 0; k < steps; k++) to = windowOf(to.precision, dir > 0 ? to.to + 1 : to.from - 1);
+    const delta = to.from - w.from;
+    let raw = shiftSpan(item.span, delta);
+    // "From March to the 15th of April", a month later, ends on the 15th of May, not 31 days later.
+    const months = MONTHS_IN[w.precision] * steps * dir;
+    const end = item.span.kind === 'period' ? item.span.end : null;
+    if (months && end?.precision === 'day' && raw.kind === 'period' && raw.start) {
+      const e = parts(end.from);
+      const day = dayNum(e.y, e.m + months, Math.min(e.d, parts(dayNum(e.y, e.m + months + 1, 0)).d));
+      if (day >= raw.start.from) raw = periodSpan(raw.start, windowOf('day', day));
+    }
+    const next = item.type === 'phase' ? keepAfter(item, raw) : raw;
+    if (next.kind === 'none' || (next.from === item.span.from && next.to === item.span.to)) {
+      const by = item.type === 'phase' && item.earliestBy ? this.data.byPath.get(item.earliestBy) : null;
+      if (by) notice(`${item.title} can't start earlier: it waits for ${by.title}.`);
+      return;
+    }
+    this.keyNav = true;
+    // Keep it in sight: when it moves out of the months shown, follow it.
+    if (this.mode === 'lanes' && (next.to < this.win.start || next.from > this.win.end)) {
+      const d = parts(dir > 0 ? next.from : next.to);
+      this.year = d.y;
+      this.month = Math.floor(d.m / this.months) * this.months;
+      app.workspace.emit('layout-change');
+    }
+    this.move(item, next, delta + (next.from - raw.from));
+  }
+
+  /** Give the selected item keyboard focus and scroll it into view, unless you've moved on to something else. */
+  private focusSelected(): void {
+    const focus = document.activeElement;
+    if (!this.selected || (focus && focus !== document.body && !this.el.contains(focus))) return;
+    const k = CSS.escape(this.selected);
+    const el = this.selected.startsWith('lane:')
+      ? this.content.querySelector<HTMLElement>(`.tl-lane[data-lane="${CSS.escape(this.selected.slice(5))}"] .tl-lane-name, .tl-feed-name`)
+      : this.content.querySelector<HTMLElement>(`.tl-phase[data-path="${k}"], .tl-ms[data-path="${k}"], .tl-chip[data-path="${k}"], .tl-agenda-row:not(.is-step)[data-path="${k}"], .tl-feed-item[data-path="${k}"] .tl-feed-title`);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  /** Export what the timeline shows now, as a PDF or a PNG, for a status meeting. */
+  exportDialog(format?: 'pdf' | 'png'): void {
+    let win = this.win;
+    let hidden = this.hidden;
+    let title = 'Timeline';
+    const shown = this.data.lanes.filter((l) => !hidden.has(l.key) && l.key);
+    if (this.mode === 'feed') {
+      // The Feed shows one project from start to end, so export that.
+      const lane = this.feedLaneOf();
+      if (lane) {
+        hidden = new Set(this.data.lanes.filter((l) => l !== lane).map((l) => l.key));
+        title = lane.name;
+        const r = projectRange(lane);
+        if (r) {
+          const a = parts(r.from);
+          const b = parts(r.to);
+          const first = a.m - (a.m % 3);
+          const months = Math.ceil(((b.y - a.y) * 12 + b.m - first + 1) / 3) * 3;
+          win = makeWindow(a.y, first, Math.max(3, months));
+        }
+      }
+    } else if (shown.length === 1) title = shown[0].name;
+    new TimelineExportModal(this.data, { win, hidden, title }, format).open();
   }
 
   private renderToolbar(): void {
@@ -367,6 +536,7 @@ export class TimelineView extends View {
       h('div', { class: 'tl-toolbar-end' },
         this.mode === 'agenda' ? h('button', { class: `btn btn-small${this.showSteps ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(this.showSteps), onclick: () => { this.showSteps = !this.showSteps; this.changed(); } }, 'Phase steps') : null,
         this.mode === 'feed' ? null : h('button', { class: 'btn btn-small', type: 'button', onclick: lanesMenu }, icon('Filter', 13), `Projects (${shownLanes})`),
+        h('button', { class: 'btn btn-small tl-export', type: 'button', title: 'Save a picture of the timeline as a PDF or PNG, for a status meeting', onclick: () => this.exportDialog() }, icon('Download', 13), 'Export'),
         h('button', { class: 'btn btn-small mod-cta', type: 'button', onclick: newMenu }, icon('Plus', 13), 'New')),
     ];
     this.toolbar.append(...bits.filter((x): x is HTMLElement => !!x));
@@ -505,6 +675,7 @@ export class TimelineView extends View {
           h('div', null, h('span', { class: 'tl-status-pill is-at-risk' }, 'At risk'), 'How a project is going. Click its name to set it, or let Cairn work it out (dashed).'),
           h('div', null, 'Drag a bar or milestone to move it, or drag its edge to stretch it. Double-click an edge to make it rough or exact. Drop the end of a phase on a milestone to make the phase end there, or drop its start on the end of something to make it wait for that.'),
           h('div', null, `Made a mistake? ${navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl+'}Z undoes it.`),
+          h('div', { class: 'tl-keys' }, 'Keyboard: ', h('kbd', null, '↑'), h('kbd', null, '↓'), ' pick a project or item, ', h('kbd', null, '←'), h('kbd', null, '→'), ' move it a step (', h('kbd', null, 'Shift'), ' for bigger steps), ', h('kbd', null, 'Enter'), ' opens it, ', h('kbd', null, 'Space'), ' marks a milestone reached, ', h('kbd', null, 'Esc'), ' lets go.'),
           h('div', null, 'Drag a "no date yet" chip onto a lane, or onto a month in the Agenda, to give it a month. The + next to a project adds a milestone or phase to it; double-clicking a lane adds a milestone in that month.')),
       );
       return;
@@ -1021,6 +1192,13 @@ export function registerTimeline(): void {
   };
   app.commands.add({ id: 'timeline-undo', name: 'Timeline: Undo', icon: 'Undo2', hotkeys: ['Mod+Z'], check: onTimeline, run: () => timelineHistory.undo() });
   app.commands.add({ id: 'timeline-redo', name: 'Timeline: Redo', icon: 'Redo2', hotkeys: ['Mod+Shift+Z', 'Mod+Y'], check: onTimeline, run: () => timelineHistory.redo() });
+  // Export a picture of the plan for a status meeting (opens the timeline first if needed).
+  const exportAs = async (format: 'pdf' | 'png') => {
+    const view = app.workspace.activeLeaf?.view;
+    (view instanceof TimelineView ? view : await openTimeline()).exportDialog(format);
+  };
+  app.commands.add({ id: 'timeline-export-pdf', name: 'Timeline: Export to PDF…', icon: 'Download', run: () => void exportAs('pdf') });
+  app.commands.add({ id: 'timeline-export-png', name: 'Timeline: Export as image (PNG)…', icon: 'Image', run: () => void exportAs('png') });
   app.layout.addRibbon({ id: 'timeline', icon: 'Milestone', title: 'Open timeline', run: () => void openTimeline() });
   registerCodeBlock('timeline', (source, el, ctx) => renderBlock(source, el, ctx.sourcePath));
 }

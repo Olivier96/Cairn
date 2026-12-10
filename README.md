@@ -62,7 +62,7 @@ npm run app
 | Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |
 | Safety | File recovery: earlier versions of every note (even deleted ones) with diff and restore |
 | Output & look | Export to PDF, CSS snippets (`.obsidian/snippets` works), Vim key bindings |
-| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps) that can end at a milestone, milestones that start rough and get sharper, drag to move or stretch, phases that wait for each other (`after:`) and push what comes after, "next up" countdowns and phase states (finished, in progress, running late), slip tracking ("was March, now May"), project status and dates, a Feed view of one project, undo for every change, a "no date yet" tray you drag onto the lanes or Agenda months, and ` ```timeline ` blocks inside notes |
+| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps) that can end at a milestone, milestones that start rough and get sharper, drag to move or stretch, phases that wait for each other (`after:`) and push what comes after, "next up" countdowns and phase states (finished, in progress, running late), slip tracking ("was March, now May"), project status and dates, a Feed view of one project, export to PDF or PNG for status meetings, keyboard control, undo for every change, a "no date yet" tray you drag onto the lanes or Agenda months, and ` ```timeline ` blocks inside notes |
 | Daily notes & templates | Today / previous / next daily note, template insertion with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` |
 | Tasks | TaskNotes-compatible task notes: list, kanban and agenda views, natural-language quick add, reads `.obsidian/plugins/tasknotes/data.json` |
 
@@ -101,6 +101,10 @@ The toolbar shows what's **next up** (the next milestone, with a countdown like 
 
 **Feed.** The third view tells one project top to bottom, like a story: month by month, today in between, each milestone as a card with its tasks done, the next one up with its open tasks (tick them right there, or add one), and phases in between with their steps. Click a diamond to mark a milestone reached. Pick the project in the toolbar.
 
+**Export.** **Export** in the toolbar (or the commands **Timeline: Export to PDF…** and **Timeline: Export as image (PNG)…**) saves a picture of what the timeline shows now, in light colours whatever your theme: the months, today, each project with its status and dates, phases, milestones, slips and what waits for what, plus a legend so it reads on its own. The PDF can add a table with where each project stands (status, progress, next up, and what's late or slipped), and splits a long plan over pages. The PNG is twice screen size, sharp enough for slides; it can go to a file or straight into the vault, ready to embed in a meeting note. From the Feed it exports that one project, start to end. Everything is drawn on your machine; nothing is uploaded.
+
+**Keyboard.** With the timeline in front, **↑** and **↓** step through projects and their items, **←** and **→** move the selected item one step of its own exactness (a day, or a week, a month, a quarter for a rough date), **Shift** with an arrow takes a bigger step (a week of days, a quarter of months), **Enter** opens its note, **Space** marks a milestone reached and **Esc** lets go. Keyboard moves can be undone like any other.
+
 Every change made in the timeline (moving, stretching, linking, editing in the panel, ticking steps and tasks, setting a project's status or dates) can be undone with **Ctrl+Z** and redone with **Ctrl+Shift+Z** (or the arrows in the toolbar), including everything a change pushed along with it. If a note was edited elsewhere in the meantime, Cairn won't overwrite it and tells you which note changed. Adding new milestones or phases isn't part of undo; delete the note to remove one.
 
 Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `project:`, `year:` (or `from:` and `months:`) and `view: agenda` or `view: feed`; lines that start with `-` are quick milestones typed right in the block.
@@ -123,6 +127,9 @@ Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `pr
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+\\ | Split right |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo in the timeline |
+| ↑ / ↓ | Timeline: pick the previous / next project or item |
+| ← / → (Shift for bigger steps) | Timeline: move the selected item earlier / later |
+| Enter / Space / Esc | Timeline: open the note / mark the milestone reached / let go |
 
 (Cmd instead of Ctrl on macOS.)
 

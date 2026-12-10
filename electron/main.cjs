@@ -206,6 +206,22 @@ handle('pdf:export', async (opts) => {
   await fsp.writeFile(res.filePath, pdf);
   return res.filePath;
 });
+// Save something the page made (an exported picture) where the user picks, through a native dialog.
+const SAVE_TYPES = { png: 'PNG image', svg: 'SVG image', pdf: 'PDF' };
+handle('file:saveAs', async (opts, data) => {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const ext = Object.prototype.hasOwnProperty.call(SAVE_TYPES, o.ext) ? o.ext : null;
+  if (!ext || !(data instanceof Uint8Array)) throw new Error('Nothing to save');
+  const name = String(o.name || 'Export').replace(/[\\/:*?"<>|]/g, '').slice(0, 120) || 'Export';
+  const res = await dialog.showSaveDialog(win, {
+    title: String(o.title || 'Save'),
+    defaultPath: path.join(app.getPath('documents'), `${name}.${ext}`),
+    filters: [{ name: SAVE_TYPES[ext], extensions: [ext] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  await fsp.writeFile(res.filePath, Buffer.from(data));
+  return res.filePath;
+});
 handle('net:status', async () => ({ blocked: blocked.slice(-50), layers: ['dns', 'proxy', 'request-filter', 'csp'] }));
 ipcMain.on('app:ready-to-close', () => {
   closing = true;

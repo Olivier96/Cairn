@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('cairnNative', {
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   networkStatus: () => ipcRenderer.invoke('net:status'),
   exportPdf: (opts) => ipcRenderer.invoke('pdf:export', opts),
+  saveAs: (opts, data) => ipcRenderer.invoke('file:saveAs', opts, data),
   onChange: (cb) => {
     ipcRenderer.on('fs:changed', () => cb());
   },

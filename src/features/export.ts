@@ -13,8 +13,46 @@ interface PdfOptions {
 
 let lastOptions: PdfOptions = { pageSize: 'A4', landscape: false, includeTitle: true };
 
+export interface PrintOptions {
+  /** The suggested file name, without ".pdf". */
+  name: string;
+  pageSize: 'A4' | 'Letter' | 'Legal';
+  landscape: boolean;
+  /** CSS margins for the page. */
+  margin?: string;
+}
+
+/**
+ * Print an element on its own, in light colours and without the app around it:
+ * to a PDF file in the desktop app, through the print dialog ("Save as PDF") in a browser.
+ */
+export async function printElement(root: HTMLElement, o: PrintOptions): Promise<void> {
+  root.classList.add('print-root');
+  if (!root.isConnected) document.body.append(root);
+  const page = h('style', null, `@page { size: ${o.pageSize} ${o.landscape ? 'landscape' : 'portrait'}; margin: ${o.margin ?? '18mm 16mm'}; }`);
+  document.body.append(page);
+  document.body.classList.add('is-printing');
+  try {
+    const native = window.cairnNative;
+    if (native?.exportPdf) {
+      const saved = await native.exportPdf({ name: o.name, pageSize: o.pageSize, landscape: o.landscape });
+      if (saved) notice(`Saved ${saved}`);
+    } else {
+      // Browser: the print dialog has "Save as PDF" as a destination.
+      await new Promise((r) => setTimeout(r, 50));
+      window.print();
+    }
+  } catch (e) {
+    notice(`Couldn't export: ${e instanceof Error ? e.message : e}`, 6000);
+  } finally {
+    root.remove();
+    page.remove();
+    document.body.classList.remove('is-printing');
+  }
+}
+
 /** Render the note into a print-only container (light colours, no app chrome). */
-async function preparePrint(file: TFile, opts: PdfOptions): Promise<() => void> {
+async function renderForPrint(file: TFile, opts: PdfOptions): Promise<HTMLElement> {
   const text = await app.vault.read(file.path);
   const root = h('div', { class: 'print-root markdown-rendered' });
   if (opts.includeTitle) root.append(h('h1', { class: 'print-title' }, file.basename));
@@ -32,34 +70,19 @@ async function preparePrint(file: TFile, opts: PdfOptions): Promise<() => void> 
     Promise.all(images.map((img) => img.decode().catch(() => undefined))),
     new Promise((r) => setTimeout(r, 5000)),
   ]);
-  const page = h('style', null, `@page { size: ${opts.pageSize} ${opts.landscape ? 'landscape' : 'portrait'}; margin: 18mm 16mm; }`);
-  document.body.append(page);
-  document.body.classList.add('is-printing');
-  return () => {
-    root.remove();
-    page.remove();
-    document.body.classList.remove('is-printing');
-  };
+  return root;
 }
 
 export async function exportPdf(file: TFile, opts: PdfOptions): Promise<void> {
   lastOptions = opts;
-  const cleanup = await preparePrint(file, opts);
+  let root: HTMLElement;
   try {
-    const native = window.cairnNative;
-    if (native?.exportPdf) {
-      const saved = await native.exportPdf({ name: file.basename, pageSize: opts.pageSize, landscape: opts.landscape });
-      if (saved) notice(`Saved ${saved}`);
-    } else {
-      // Browser: the print dialog has "Save as PDF" as a destination.
-      await new Promise((r) => setTimeout(r, 50));
-      window.print();
-    }
+    root = await renderForPrint(file, opts);
   } catch (e) {
     notice(`Couldn't export: ${e instanceof Error ? e.message : e}`, 6000);
-  } finally {
-    cleanup();
+    return;
   }
+  await printElement(root, { name: file.basename, pageSize: opts.pageSize, landscape: opts.landscape });
 }
 
 class ExportModal extends Modal {
