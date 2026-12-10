@@ -223,6 +223,15 @@ handle('file:saveAs', async (opts, data) => {
   return res.filePath;
 });
 handle('net:status', async () => ({ blocked: blocked.slice(-50), layers: ['dns', 'proxy', 'request-filter', 'csp'] }));
+ipcMain.on('win:background', (event, color) => {
+  if (!win || event.sender !== win.webContents || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return;
+  win.setBackgroundColor(color);
+  const cfg = loadConfig();
+  if (cfg.background !== color) {
+    cfg.background = color;
+    saveConfig(cfg);
+  }
+});
 ipcMain.on('app:ready-to-close', () => {
   closing = true;
   if (win && !win.isDestroyed()) win.close();
@@ -255,7 +264,8 @@ function createWindow() {
     minWidth: 600,
     minHeight: 400,
     title: 'Cairn',
-    backgroundColor: '#1c1d1f',
+    // The page's own background, so a resize or a repaint never flashes another colour.
+    backgroundColor: /^#[0-9a-f]{6}$/i.test(loadConfig().background || '') ? loadConfig().background : '#1c1d1f',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {

@@ -16,6 +16,11 @@ import { tasks } from './tasks';
 import './timeline.css';
 
 type Mode = 'lanes' | 'agenda' | 'feed';
+/** The task numbers the timeline shows, to tell whether a change in the tasks needs a redraw. */
+function taskSignature(d: TimelineData): string {
+  return d.milestones.map((m) => `${m.path}:${m.tasksDone}/${m.tasksTotal}:${m.openTasks.map((t) => `${t.path}@${t.due ?? ''}:${t.title}`).join(',')}`).join('|');
+}
+
 /** How far Shift+arrow moves something, in steps of its own exactness: a week of days, a quarter of months… */
 const BIG_STEP: Record<Precision, number> = { day: 7, week: 4, month: 3, quarter: 2, half: 2, year: 1 };
 const MONTHS_IN: Record<Precision, number> = { day: 0, week: 0, month: 1, quarter: 3, half: 6, year: 12 };
@@ -116,6 +121,10 @@ export class TimelineView extends View {
   private celebrate: string | null = null;
   /** The selection last changed from the keyboard, so the selected item gets focus again once redrawn. */
   private keyNav = false;
+  /** What the scroll position belongs to (view and Feed project), so it's kept across redraws but not carried to another view. */
+  private scrollKey = '';
+  /** What the panel showed last time, so its scroll is kept while it shows the same thing. */
+  private panelFor: string | null | undefined;
   data: TimelineData;
   private toolbar: HTMLElement;
   private main: HTMLElement;
@@ -147,7 +156,8 @@ export class TimelineView extends View {
       timelineHistory.onChange(() => this.visible && this.renderToolbar()),
     );
     // Task counts come from the tasks module, which catches up with the vault a little later.
-    if (tasks) this.unsubs.push(tasks.on('changed', () => this.refresh()));
+    // Only redraw for that when the numbers actually changed: a second full redraw right after a save is wasted work.
+    if (tasks) this.unsubs.push(tasks.on('changed', () => taskSignature(collectTimeline()) !== taskSignature(this.data) && this.refresh()));
     this.ro = new ResizeObserver(() => {
       const w = this.main.clientWidth;
       if (this.visible && this.mode === 'lanes' && Math.abs(w - this.lastWidth) > 2) this.renderMain();
@@ -284,7 +294,11 @@ export class TimelineView extends View {
         }
         if (others.length) notice(`Also moved, to stay after what ${others.length === 1 ? 'it waits' : 'they wait'} for: ${others.map((p) => p.title).join(', ')}.`, 5000);
       })
-      .catch((e) => notice(`Couldn't save: ${e}`));
+      .catch((e) => {
+        notice(`Couldn't save: ${e}`);
+        // Put back anything left where it was dropped.
+        this.render();
+      });
   }
 
   render(): void {
@@ -543,6 +557,20 @@ export class TimelineView extends View {
   }
 
   private renderMain(): void {
+    // Redrawing rebuilds everything inside, so keep the scroll position (clicking or saving shouldn't jump to the top).
+    const key = `${this.mode}|${this.mode === 'feed' ? this.feedLaneOf()?.key ?? '' : ''}`;
+    const keep = key === this.scrollKey;
+    const top = this.main.scrollTop;
+    const left = this.main.scrollLeft;
+    this.scrollKey = key;
+    this.drawMain();
+    if (keep) {
+      this.main.scrollTop = top;
+      this.main.scrollLeft = left;
+    } else this.main.scrollTop = 0;
+  }
+
+  private drawMain(): void {
     this.lastWidth = this.main.clientWidth;
     this.content.className = 'tl-content';
     if (!this.data.milestones.length && !this.data.phases.length) {
@@ -656,6 +684,14 @@ export class TimelineView extends View {
   // ------------------------------------------------------------------ detail panel
 
   private renderPanel(): void {
+    const same = this.panelFor === this.selected;
+    const top = this.panel.scrollTop;
+    this.panelFor = this.selected;
+    this.drawPanel();
+    this.panel.scrollTop = same ? top : 0;
+  }
+
+  private drawPanel(): void {
     clear(this.panel);
     const laneSel = this.selected?.startsWith('lane:') ? this.data.lanes.find((l) => `lane:${l.key}` === this.selected) : null;
     if (laneSel) return this.projectPanel(laneSel);

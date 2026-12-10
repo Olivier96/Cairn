@@ -29,6 +29,12 @@ const MIME: Record<string, string> = {
   mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime',
 };
 
+const encoder = new TextEncoder();
+/** The size a text takes on disk (UTF-8), to match what a rescan reports. */
+function byteLength(text: string): number {
+  return encoder.encode(text).length;
+}
+
 /**
  * In-memory index of the vault: every file, the text and parsed metadata of
  * every markdown note, and the resolved link graph.
@@ -44,6 +50,10 @@ export class Vault extends Emitter {
   unresolved = new Map<string, Map<string, number>>();
   private byName = new Map<string, TFile[]>();
   private blobUrls = new Map<string, { url: string; mtime: number }>();
+  /** Files being written right now: a rescan mid-write would mistake our own save for someone else's. */
+  private writing = new Map<string, number>();
+  /** What we last wrote to files other than notes, to recognise our own save when a rescan finds it. */
+  private ownWrites = new Map<string, string | Uint8Array>();
 
   constructor(public fs: FsAdapter) {
     super();
@@ -102,6 +112,7 @@ export class Vault extends Emitter {
         continue;
       }
       seen.add(e.path);
+      if (this.writing.has(e.path)) continue;
       const existing = this.files.get(e.path);
       if (!existing) {
         const f = makeFile(e.path, e.mtime, e.size);
@@ -121,6 +132,8 @@ export class Vault extends Emitter {
             changed = true;
             this.emit('modify', existing, 'external');
           }
+        } else if (await this.isOwnWrite(e.path)) {
+          // Only the timestamp differs from what we know: it's the save we just made.
         } else {
           this.dropBlob(e.path);
           changed = true;
@@ -351,7 +364,7 @@ export class Vault extends Emitter {
     if (prev === text && this.files.has(path)) return;
     // Lets file recovery keep the version that's about to be replaced.
     if (prev != null) this.emit('before-change', path, prev, origin);
-    await this.fs.write(path, text);
+    await this.track(path, text, () => this.fs.write(path, text));
     let file = this.files.get(path);
     const isNew = !file;
     if (!file) {
@@ -360,7 +373,7 @@ export class Vault extends Emitter {
       this.ensureFolders(file.parent);
     }
     file.mtime = Date.now();
-    file.size = text.length;
+    file.size = byteLength(text);
     if (file.ext === 'md') {
       await this.reindex(path, text);
       if (isNew) {
@@ -375,7 +388,7 @@ export class Vault extends Emitter {
   }
 
   async writeBinary(path: string, data: Uint8Array): Promise<TFile> {
-    await this.fs.write(path, data);
+    await this.track(path, data, () => this.fs.write(path, data));
     const file = makeFile(path, Date.now(), data.length);
     this.files.set(path, file);
     this.ensureFolders(file.parent);
@@ -385,6 +398,34 @@ export class Vault extends Emitter {
     this.emit('create', file);
     this.emit('changed');
     return file;
+  }
+
+  /** Run a write, noting that it's ours: rescans leave the file alone meanwhile and recognise it afterwards. */
+  private async track(path: string, data: string | Uint8Array, write: () => Promise<void>): Promise<void> {
+    this.writing.set(path, (this.writing.get(path) ?? 0) + 1);
+    try {
+      await write();
+      // Notes are compared by their text anyway; other files are remembered until the next rescan sees them.
+      if (!path.endsWith('.md')) this.ownWrites.set(path, data);
+    } finally {
+      const n = (this.writing.get(path) ?? 1) - 1;
+      if (n > 0) this.writing.set(path, n);
+      else this.writing.delete(path);
+    }
+  }
+
+  /** Is what's on disk exactly what we last wrote there? */
+  private async isOwnWrite(path: string): Promise<boolean> {
+    const mine = this.ownWrites.get(path);
+    if (mine == null) return false;
+    this.ownWrites.delete(path);
+    try {
+      if (typeof mine === 'string') return (await this.fs.read(path)) === mine;
+      const disk = await this.fs.readBinary(path);
+      return disk.length === mine.length && disk.every((b, i) => b === mine[i]);
+    } catch {
+      return false;
+    }
   }
 
   async create(path: string, text = ''): Promise<TFile> {

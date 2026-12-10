@@ -279,13 +279,15 @@ function itemClasses(item: TimelineItem, selected: string | null, next?: Milesto
 
 /** Draw one row of months with a lane per project. Returns false when there's no room yet (not visible). */
 export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOptions): boolean {
+  // Measure before emptying: laying out an empty timeline would scroll whatever holds it back to the top.
+  const prevW = root.querySelector<HTMLElement>(':scope > .tl-body')?.clientWidth ?? 0;
   clear(root);
   root.classList.add('tl-lanes');
   root.classList.toggle('is-compact', !!o.compact);
   const axis = h('div', { class: 'tl-axis' });
   const body = h('div', { class: 'tl-body' });
   root.append(axis, body);
-  const W = body.clientWidth;
+  const W = prevW || body.clientWidth;
   if (W < 60) return false;
   measureFont = getComputedStyle(document.body).fontFamily;
   const total = o.win.end - o.win.start + 1;
@@ -590,19 +592,24 @@ function wireItem(el: HTMLElement, item: TimelineItem, o: LaneOptions, W: number
     if (!el.hasPointerCapture(e.pointerId)) return;
     el.releasePointerCapture(e.pointerId);
     el.classList.remove('is-dragging');
-    el.style.transform = '';
     tip?.remove();
     tip = null;
-    if (when) when.textContent = original;
+    const delta = (moved / W) * totalDays;
+    const raw = shiftSpan(item.span, delta);
+    const next = item.type === 'phase' ? keepAfter(item, raw) : raw;
+    const moving = dragging && commit && (next.from !== item.span.from || next.to !== item.span.to);
+    // Dropped somewhere new: stay there until the timeline redraws with the saved date, instead of
+    // jumping back to the old spot for a moment.
+    if (!moving) {
+      el.style.transform = '';
+      if (when) when.textContent = original;
+    }
     if (!dragging) {
       if (commit && o.selected !== item.path) o.onSelect?.(item);
       return;
     }
     dragging = false;
-    const delta = (moved / W) * totalDays;
-    const raw = shiftSpan(item.span, delta);
-    const next = item.type === 'phase' ? keepAfter(item, raw) : raw;
-    if (commit && (next.from !== item.span.from || next.to !== item.span.to)) o.onMove!(item, next, delta + (next.from - raw.from));
+    if (moving) o.onMove!(item, next, delta + (next.from - raw.from));
   };
   el.addEventListener('pointerup', (e) => finish(e, true));
   el.addEventListener('pointercancel', (e) => finish(e, false));

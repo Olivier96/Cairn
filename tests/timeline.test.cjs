@@ -551,6 +551,48 @@ module.exports = async (t) => {
   await command(page, 'open-timeline');
   await settle();
 
+  // ---------------------------------------------------------------- no jumps while working
+  await page.evaluate(async () => {
+    const v = window.cairn.vault;
+    for (let p = 0; p < 8; p++) {
+      await v.create(`TL/Tall ${p}.md`, `# Tall ${p}\n`);
+      for (let m = 0; m < 3; m++) await v.create(`TL/Tall ${p} m${m}.md`, `---\ntags: [milestone]\nproject: "[[Tall ${p}]]"\ndate: 2032-0${m * 3 + 1}-1${m}\n---\n`);
+    }
+  });
+  await busy();
+  const tlMain = page.locator('.view-timeline:not([hidden]) .tl-main');
+  await tlMain.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await settle();
+  const scrolledTo = await tlMain.evaluate((el) => el.scrollTop);
+  const tall = page.locator('.view-timeline:not([hidden]) .tl-ms[data-path="TL/Tall 7 m1.md"]');
+  await tall.click();
+  await settle();
+  t.check('clicking something in a scrolled timeline keeps the scroll position', scrolledTo > 200 && (await tlMain.evaluate((el) => el.scrollTop)) === scrolledTo, `${scrolledTo} → ${await tlMain.evaluate((el) => el.scrollTop)}`);
+  const tallBox = await tall.boundingBox();
+  await page.evaluate(() => {
+    const out = (window.__dropX = []);
+    const t0 = performance.now();
+    const f = () => {
+      const e = document.querySelector('.view-timeline:not([hidden]) .tl-ms[data-path="TL/Tall 7 m1.md"]');
+      out.push(e ? Math.round(e.getBoundingClientRect().left) : null);
+      if (performance.now() - t0 < 1800) requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
+  await page.mouse.move(tallBox.x + 7, tallBox.y + tallBox.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(tallBox.x + 7 + i * 12, tallBox.y + tallBox.height / 2);
+    await page.waitForTimeout(25);
+  }
+  await page.mouse.up();
+  await page.waitForTimeout(1900);
+  const dropXs = await page.evaluate(() => window.__dropX.filter((x) => x != null));
+  const dropFar = Math.max(...dropXs);
+  const dropAfter = dropXs.slice(dropXs.indexOf(dropFar));
+  t.check('a dropped milestone stays where it was dropped (no jump back while it saves)', dropFar - dropXs[0] > 60 && dropAfter.every((x) => x > dropFar - 15), `${dropXs[0]} … ${dropFar} then ${[...new Set(dropAfter)].join(',')}`);
+  t.check('…and saving it keeps the scroll position too', (await tlMain.evaluate((el) => el.scrollTop)) === scrolledTo);
+
   // ---------------------------------------------------------------- export
   await page.evaluate(() => {
     window.__printed = null;

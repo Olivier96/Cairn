@@ -71,6 +71,21 @@ async function main(t) {
   await page.waitForTimeout(1000);
   t.check('daily note created in the configured folder from the template', fs.existsSync(path.join(vault, 'Journal')) && fs.readdirSync(path.join(vault, 'Journal')).length === 1);
 
+  // The app's own saves must not come back from the file watcher as outside changes (a canvas would reload mid-edit).
+  await page.evaluate(() => {
+    window.__ext = [];
+    window.cairn.vault.on('modify', (f, origin) => origin === 'external' && window.__ext.push(f.path));
+  });
+  await page.evaluate(() => window.cairn.vault.write('Board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Café', x: 10, y: 0, width: 300, height: 200 }], edges: [] }, null, '\t')));
+  await page.waitForTimeout(1800);
+  t.check('the app\'s own canvas save is not reported back by the file watcher', (await page.evaluate(() => window.__ext.length)) === 0, await page.evaluate(() => window.__ext.join()));
+  fs.writeFileSync(path.join(vault, 'Board.canvas'), '{"nodes":[],"edges":[]}');
+  await page.waitForTimeout(1800);
+  t.check('…while an edit made outside still is', (await page.evaluate(() => window.__ext.includes('Board.canvas'))));
+  const colours = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBackgroundColor());
+  const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).slice(0, 3).map((v) => Number(v).toString(16).padStart(2, '0')).join(''));
+  t.check('the window background matches the theme (no flash of another colour on resize)', colours.toLowerCase().replace('#', '').endsWith(bodyBg), `${colours} vs #${bodyBg}`);
+
   // Export to PDF (stub the save dialog to a temp path)
   const pdfPath = path.join(tmp, 'Home.pdf');
   await electronApp.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, pdfPath);

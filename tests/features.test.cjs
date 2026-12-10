@@ -95,6 +95,35 @@ module.exports = async (t) => {
     nav: !!document.querySelector('.nav-file-title .nav-file-title-content'),
   }));
   t.check('Obsidian class names are present for snippet selectors', classes.leaf && classes.preview && classes.nav, JSON.stringify(classes));
+  // Coming back to the window re-reads the snippets, without taking them away in between (that flashed the app).
+  const swap = await page.evaluate(async () => {
+    const before = document.querySelector('style[data-cairn-snippet]');
+    let removed = 0;
+    const mo = new MutationObserver((ms) => ms.forEach((m) => m.removedNodes.forEach((n) => { if (n.nodeName === 'STYLE') removed++; })));
+    mo.observe(document.head, { childList: true });
+    window.dispatchEvent(new Event('focus'));
+    await new Promise((r) => setTimeout(r, 400));
+    mo.disconnect();
+    return { same: document.querySelector('style[data-cairn-snippet]') === before, removed };
+  });
+  t.check('refocusing the window keeps the snippet styles in place (no flash)', swap.same && swap.removed === 0, JSON.stringify(swap));
+  // A rescan must not mistake the app's own save of a canvas for an outside change (the canvas would reload).
+  const echo = await page.evaluate(async () => {
+    const v = window.cairn.vault;
+    const seen = [];
+    const off = v.on('modify', (f, origin) => seen.push(`${f.path}:${typeof origin === 'string' ? origin : 'app'}`));
+    await v.write('Echo.canvas', '{"nodes":[{"id":"x","type":"text","text":"Thé","x":0,"y":0,"width":200,"height":80}],"edges":[]}');
+    v.files.get('Echo.canvas').mtime = 1; // as if the disk's timestamp differed from ours
+    await v.refresh();
+    const own = seen.filter((s) => s.endsWith(':external')).length;
+    await v.fs.write('Echo.canvas', '{"nodes":[],"edges":[]}'); // now someone else changes it
+    v.files.get('Echo.canvas').mtime = 2;
+    await v.refresh();
+    off();
+    return { own, external: seen.filter((s) => s.endsWith(':external')).length };
+  });
+  t.check('the app\'s own canvas save is not reported back as an outside change', echo.own === 0, JSON.stringify(echo));
+  t.check('…but a real outside change still is', echo.external === 1, JSON.stringify(echo));
   await shot(page, 'features-snippet');
   await page.evaluate(() => window.cairn.workspace.activeLeaf.view.setMode('live'));
   await page.waitForTimeout(300);

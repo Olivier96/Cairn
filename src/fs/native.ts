@@ -20,6 +20,8 @@ export interface NativeApi {
   exportPdf?(opts: { name: string; pageSize: string; landscape: boolean }): Promise<string | null>;
   /** Ask where to save a file (a native dialog) and write it there. Resolves to the path, or null if cancelled. */
   saveAs?(opts: { name: string; ext: 'png' | 'svg' | 'pdf'; title?: string }, data: Uint8Array): Promise<string | null>;
+  /** Match the window's own background to the page's, so repaints don't flash another colour. */
+  setBackground?(color: string): void;
   networkStatus?(): Promise<{ blocked: { url: string; time: number }[]; layers: string[] }>;
   platform: string;
 }

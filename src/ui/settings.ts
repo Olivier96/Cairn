@@ -17,6 +17,16 @@ export function applyAppearance(s: Settings): void {
   root.style.setProperty('--font-text-size', `${s.fontSize}px`);
   if (s.editorFont) root.style.setProperty('--cairn-font-text', s.editorFont);
   else root.style.removeProperty('--cairn-font-text');
+  syncWindowBackground();
+}
+
+/** In the desktop app, give the window the page's background colour (it shows while resizing or repainting). */
+function syncWindowBackground(): void {
+  const native = window.cairnNative;
+  if (!native?.setBackground) return;
+  const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
+  if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return;
+  native.setBackground(`#${m.slice(0, 3).map((v) => Math.round(Number(v)).toString(16).padStart(2, '0')).join('')}`);
 }
 
 export class SettingsModal extends Modal {

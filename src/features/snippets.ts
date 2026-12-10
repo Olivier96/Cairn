@@ -35,23 +35,44 @@ function enabled(): string[] {
   return app.settings.enabledSnippets ?? [];
 }
 
+/**
+ * Load the enabled snippets. Everything is read first and then swapped in at once, touching only
+ * styles whose CSS changed: removing them all and adding them back as each file is read would show
+ * the app without them for a moment (a flash every time the window regains focus).
+ */
 export async function applySnippets(): Promise<number> {
-  document.querySelectorAll('style[data-cairn-snippet]').forEach((el) => el.remove());
   const on = new Set(enabled());
-  let n = 0;
+  const wanted: { name: string; css: string }[] = [];
   for (const s of await listSnippets()) {
     if (!on.has(s.name)) continue;
     try {
-      const css = await app.vault.fs.read(s.path);
-      const style = h('style', { 'data-cairn-snippet': s.name });
-      style.textContent = css;
-      document.head.appendChild(style);
-      n++;
+      wanted.push({ name: s.name, css: await app.vault.fs.read(s.path) });
     } catch {
       /* unreadable: skip */
     }
   }
-  return n;
+  const current = new Map<string, HTMLStyleElement>();
+  document.querySelectorAll<HTMLStyleElement>('style[data-cairn-snippet]').forEach((el) => {
+    if (current.has(el.dataset.cairnSnippet!)) el.remove();
+    else current.set(el.dataset.cairnSnippet!, el);
+  });
+  const keep = new Set(wanted.map((w) => w.name));
+  for (const [name, el] of current) if (!keep.has(name)) el.remove();
+  // In name order, as Obsidian does, so later snippets win. Styles already there aren't moved (that restyles the page).
+  let prev: HTMLStyleElement | null = null;
+  const first = wanted.map((w) => current.get(w.name)).find((el) => el && el.isConnected) ?? null;
+  for (const w of wanted) {
+    let el = current.get(w.name);
+    if (!el?.isConnected) {
+      el = h('style', { 'data-cairn-snippet': w.name }) as HTMLStyleElement;
+      if (prev) prev.after(el);
+      else if (first) first.before(el);
+      else document.head.appendChild(el);
+    }
+    if (el.textContent !== w.css) el.textContent = w.css;
+    prev = el;
+  }
+  return wanted.length;
 }
 
 export async function setSnippetEnabled(name: string, on: boolean): Promise<void> {
