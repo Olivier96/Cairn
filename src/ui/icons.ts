@@ -9,5 +9,5 @@ export {
   CircleHelp, Lightbulb, ClipboardList, Zap, CircleX, Download, LayoutTemplate, RefreshCw, FolderInput, SquareKanban,
   Pin, Globe, Filter, ArrowUpDown, Play, Timer, Flag, AtSign, FolderKanban, Circle, CircleDot, Archive, Mountain, File,
   FileCode, FileVideo, FileAudio, Paperclip, ExternalLink, Eye, Crosshair, Hand, GripVertical, Highlighter, CircleAlert,
-  Check, Inbox, Rows3, Milestone, Layers, Spline, ArrowUpRight, Keyboard, BookMarked, Text, Heading,
+  Check, Inbox, Rows3, Milestone, Layers, Spline, ArrowUpRight, Keyboard, BookMarked, Text, Heading, History,
 } from 'lucide';

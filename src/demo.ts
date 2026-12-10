@@ -154,6 +154,9 @@ Inspired by [[Linking your thinking]].
 `,
     'Projects/Garden plan.md': `---
 tags: [project, home]
+status: on track
+start: ${Y}-02
+end: ${Y}-09-30
 ---
 # Garden plan
 
@@ -319,8 +322,11 @@ No more layout changes after this day.
 tags: [milestone]
 project: "[[Website relaunch]]"
 date: ${Y}-06
+baseline: ${Y}-04
 ---
 Sometime in June. Pick the day once the build is on track.
+
+It was first planned for April (\`baseline\`), so the timeline shows it slipped two months. Cairn writes the baseline itself the first time a date moves.
 `,
     'Plan/Launch campaign.md': `---
 tags: [phase]

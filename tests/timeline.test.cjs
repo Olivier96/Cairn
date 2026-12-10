@@ -380,6 +380,93 @@ module.exports = async (t) => {
   t.check('the agenda says what a phase waits for', (await zrow('Z build').locator('.tl-agenda-sub').innerText()).includes('after Z current'));
   await shot(page, 'timeline-today-agenda');
 
+  // ---------------------------------------------------------------- project status and dates, slips, the feed
+  await page.evaluate(async (D) => {
+    const v = window.cairn.vault;
+    await v.create('TL/Hera.md', '# Hera\n');
+    const note = (name, body) => v.create(`TL/${name}.md`, `---\ntags: [milestone]\nproject: "[[Hera]]"\n${body}---\n`);
+    await note('H kickoff', `date: ${D[-30]}\nstatus: reached\n`);
+    await note('H beta', `date: ${D[9]}\n`);
+    await note('H rough', `date: ${D[60].slice(0, 7)}\n`);
+    await v.create('TaskNotes/Tasks/H task.md', `---\ntitle: H task\nstatus: open\npriority: normal\ndue: ${D[5]}\nprojects: ["[[H beta]]"]\ntags: [task]\n---\n`);
+  }, D);
+  await page.locator('.view-timeline:not([hidden]) .tl-toolbar .tl-switch button', { hasText: 'Lanes' }).click();
+  await busy();
+  const hera = page.locator('.view-timeline:not([hidden]) .tl-lane[data-lane="TL/Hera.md"]');
+  const pill = hera.locator('.tl-lane-head .tl-status-pill');
+  t.check('a project without a status gets one worked out from the plan (dashed)', (await pill.getAttribute('class')).includes('is-auto') && (await pill.getAttribute('class')).includes('is-at-risk') && (await pill.getAttribute('title')).includes('0 of 1 tasks done'), `${await pill.getAttribute('class')} ${await pill.getAttribute('title')}`);
+  t.check('a project shows when it runs', /\w{3}/.test(await hera.locator('.tl-lane-range').innerText()) && !(await hera.locator('.tl-lane-range').getAttribute('class')).includes('is-own'));
+  await hera.locator('.tl-lane-name').click();
+  await settle();
+  t.check('clicking a project\'s name shows the project', (await panel.locator('.tl-panel-kind').innerText()) === 'Project' && (await panel.locator('.tl-panel-title').innerText()) === 'Hera');
+  await panel.locator('.tl-status-seg button', { hasText: 'Off track' }).click();
+  await busy();
+  t.check('picking a status saves it in the project note', /status: off track\n/.test(await fm('TL/Hera.md')) && (await pill.getAttribute('class')).includes('is-off-track') && !(await pill.getAttribute('class')).includes('is-auto'), await fm('TL/Hera.md'));
+  t.check('…and the panel says what the plan says', (await panel.locator('.tl-panel-section').first().innerText()).includes('From the plan it looks at risk'));
+  await panel.locator('.tl-period-row[data-edge="end"] button', { hasText: 'Set an end' }).click();
+  await busy();
+  t.check('a project gets an end date in its note', /\nend: \d{4}-\d\d\n/.test(await fm('TL/Hera.md')) && (await hera.locator('.tl-lane-range').getAttribute('class')).includes('is-own'), await fm('TL/Hera.md'));
+  await page.keyboard.press('Control+z');
+  await busy();
+  t.check('undo takes the project\'s end away again', !/\nend:/.test(await fm('TL/Hera.md')) && /status: off track/.test(await fm('TL/Hera.md')), await fm('TL/Hera.md'));
+  await panel.locator('.tl-status-auto').click();
+  await busy();
+  t.check('"Let Cairn work it out" clears the status', !/status:/.test(await fm('TL/Hera.md')) && (await pill.getAttribute('class')).includes('is-auto'), await fm('TL/Hera.md'));
+
+  const hm = (name) => hera.locator(`.tl-ms[data-path="TL/${name}.md"]`);
+  await hm('H beta').click();
+  await settle();
+  await panel.locator('.tl-raw').fill(D[40]);
+  await panel.locator('.tl-raw').dispatchEvent('change');
+  await busy();
+  const beta = await fm('TL/H beta.md');
+  t.check('the first time a date moves, the old one is kept as its baseline', beta.includes(`date: ${D[40]}\n`) && beta.includes(`baseline: ${D[9]}\n`), beta);
+  t.check('a slipped milestone says where it was, and shows its first spot', /^was /.test(await hm('H beta').locator('.tl-was').innerText()) && (await hera.locator('.tl-ghost').count()) === 1);
+  t.check('the panel says how far it slipped', (await panel.locator('.tl-slip .tl-slip-text').innerText()).includes('later'), await panel.locator('.tl-slip').innerText());
+  t.check('a slip puts the project at risk', (await pill.getAttribute('title')).includes('1 item slipped'), await pill.getAttribute('title'));
+  await page.keyboard.press('Control+z');
+  await busy();
+  const betaUndone = await fm('TL/H beta.md');
+  t.check('undo puts the date back and forgets the baseline in one go', betaUndone.includes(`date: ${D[9]}\n`) && !betaUndone.includes('baseline'), betaUndone);
+  await page.keyboard.press('Control+Shift+z');
+  await busy();
+  t.check('redo brings both back', (await fm('TL/H beta.md')).includes(`baseline: ${D[9]}\n`));
+  await hm('H beta').click();
+  await settle();
+  await panel.locator('.tl-slip button').click();
+  await busy();
+  t.check('"Make … the plan" accepts the new date', (await fm('TL/H beta.md')).includes(`baseline: ${D[40]}\n`) && (await hm('H beta').locator('.tl-was').count()) === 0, await fm('TL/H beta.md'));
+  await hm('H rough').click();
+  await settle();
+  await panel.locator('.tl-when > .tl-switch button', { hasText: 'Day' }).click();
+  await busy();
+  const rough = await fm('TL/H rough.md');
+  t.check('sharpening a rough date inside its window isn\'t a slip', rough.includes(`baseline: ${D[60].slice(0, 7)}\n`) && (await hm('H rough').locator('.tl-was').count()) === 0 && (await panel.locator('.tl-slip').innerText()).includes('hasn\'t slipped'), rough);
+
+  await page.locator('.view-timeline:not([hidden]) .tl-toolbar .tl-switch button', { hasText: 'Feed' }).click();
+  await busy();
+  const feed = page.locator('.view-timeline:not([hidden]) .tl-feed');
+  const fi = (name) => feed.locator(`.tl-feed-item[data-path="TL/${name}.md"]`);
+  t.check('the feed shows the project of what was selected', (await feed.locator('.tl-feed-name').innerText()) === 'Hera' && (await feed.locator('.tl-feed-progress').innerText()).includes('1 of 3 reached'));
+  const order = await feed.locator('.tl-feed-item, .tl-feed-today').evaluateAll((els) => els.map((e) => (e.classList.contains('tl-feed-today') ? 'today' : e.dataset.path)));
+  t.check('it runs top to bottom with today in between', JSON.stringify(order) === JSON.stringify(['TL/H kickoff.md', 'today', 'TL/H beta.md', 'TL/H rough.md']), JSON.stringify(order));
+  t.check('months head the groups', (await feed.locator('.tl-feed-month').count()) >= 2);
+  const openTask = fi('H beta').locator('.tl-feed-task');
+  t.check('the next one up lists its open tasks with when they are due', (await fi('H beta').getAttribute('class')).includes('is-next') && (await openTask.count()) === 1 && (await openTask.innerText()).includes('H task') && (await openTask.innerText()).includes('due in 5 days'), await fi('H beta').innerText());
+  await openTask.locator('.tl-feed-check').click();
+  await busy();
+  t.check('ticking a task there completes it', /status: (done|completed)/.test(await fileText(page, 'TaskNotes/Tasks/H task.md')) && /1 of 1 tasks? done/.test(await fi('H beta').locator('.tl-feed-tasks').innerText()), await fileText(page, 'TaskNotes/Tasks/H task.md'));
+  await page.keyboard.press('Control+z');
+  await busy();
+  t.check('…and undo opens it again', /status: open/.test(await fileText(page, 'TaskNotes/Tasks/H task.md')), await fileText(page, 'TaskNotes/Tasks/H task.md'));
+  await fi('H beta').locator('button.tl-feed-mark').click();
+  await busy();
+  t.check('the diamond marks a milestone reached', /status: reached/.test(await fm('TL/H beta.md')) && (await fi('H beta').getAttribute('class')).includes('is-reached') && (await feed.locator('.tl-feed-progress').innerText()).includes('2 of 3 reached'));
+  await shot(page, 'timeline-feed');
+  await page.locator('.view-timeline:not([hidden]) .tl-feed-pick').selectOption({ label: 'Zeus' });
+  await busy();
+  t.check('the feed can switch to another project', (await feed.locator('.tl-feed-name').innerText()) === 'Zeus' && (await feed.locator('.tl-feed-item').count()) === 10);
+
   await page.evaluate(async () => {
     const f = await window.cairn.vault.create('TL/Embed.md', '# Embed\n\n```timeline\nproject: Apollo\nyear: 2031\n- [ ] 2031-Q4 Typed inline\n```\n\nAfter.\n');
     await window.cairn.workspace.openFile(f.path, { newTab: true });
@@ -389,6 +476,14 @@ module.exports = async (t) => {
   const embed = page.locator('.view-markdown:not([hidden]) .markdown-reading-view .tl-embed');
   t.check('a timeline block in a note shows that project and typed-in milestones', (await embed.locator('.tl-lane').count()) === 2 && (await embed.locator('.tl-ms', { hasText: 'Typed inline' }).count()) === 1 && (await embed.locator('.tl-phase', { hasText: 'Design phase' }).count()) === 1);
   await shot(page, 'timeline-embed');
+  await page.evaluate(async () => {
+    const f = await window.cairn.vault.create('TL/Feed embed.md', '# Feed\n\n```timeline\nproject: Hera\nview: feed\n```\n');
+    await window.cairn.workspace.openFile(f.path, { newTab: true });
+    window.cairn.workspace.activeLeaf.view.setMode('reading');
+  });
+  await page.waitForTimeout(1200);
+  const feedEmbed = page.locator('.view-markdown:not([hidden]) .markdown-reading-view .tl-embed .tl-feed');
+  t.check('"view: feed" shows one project as a feed inside a note', (await feedEmbed.locator('.tl-feed-name').innerText()) === 'Hera' && (await feedEmbed.locator('.tl-feed-item').count()) === 3 && (await feedEmbed.locator('button.tl-feed-mark').count()) === 0);
 
   t.check('no errors in the console', errors.length === 0, errors.join(' | '));
   await browser.close();

@@ -4,7 +4,7 @@ import type { TFile } from '../core/vault';
 import type { FileMeta } from '../core/parse';
 import { parseLinkText, splitFrontmatter } from '../core/parse';
 import { tasks, projectLink } from './tasks';
-import { NO_SPAN, Span, When, endWhenOf, periodSpan, pointSpan, shiftSpan, spanFromProps, splitLeadingDate, whenToString, windowOf } from './timeline-dates';
+import { NO_SPAN, Span, When, endWhenOf, parseSpanText, parseWhen, periodSpan, pointSpan, shiftSpan, spanFromProps, spanToString, splitLeadingDate, whenToString, windowOf } from './timeline-dates';
 
 /**
  * The timeline is built from ordinary notes:
@@ -12,6 +12,8 @@ import { NO_SPAN, Span, When, endWhenOf, periodSpan, pointSpan, shiftSpan, spanF
  *  - a phase is a note tagged #phase; the bullets in it are the steps along its track
  *  - `project: "[[Some project]]"` puts either of them in that project's lane
  *  - `after: "[[Design]]"` on a phase: it can't start before Design is done
+ *  - `baseline: 2027-03` keeps the first date it was given, to show how far it slipped
+ *  - the project note itself can say how it's going (`status: at risk`) and when it runs (`start`, `end`)
  */
 
 export interface TimelineSettings {
@@ -40,6 +42,8 @@ interface ItemBase {
   /** Which property the date was read from (so edits go back to the same one). */
   dateKey: string;
   project: Ref | null;
+  /** The first date it was given (`baseline:`), to see how far it has slipped since. */
+  baseline: Span | null;
 }
 
 export interface Milestone extends ItemBase {
@@ -48,7 +52,7 @@ export interface Milestone extends ItemBase {
   phasePath: string | null;
   tasksDone: number;
   tasksTotal: number;
-  openTasks: { title: string; path: string }[];
+  openTasks: { title: string; path: string; due: string | null }[];
 }
 
 export interface Step {
@@ -88,12 +92,46 @@ export interface Phase extends ItemBase {
 
 export type TimelineItem = Milestone | Phase;
 
+export type ProjectStatus = 'on-track' | 'at-risk' | 'off-track' | 'done';
+
+export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = { 'on-track': 'On track', 'at-risk': 'At risk', 'off-track': 'Off track', done: 'Done' };
+
 export interface Lane {
   key: string;
   name: string;
   path: string | null;
   phases: Phase[];
   milestones: Milestone[];
+  /** How the project is going, as its note says (`status: at risk`). */
+  status: ProjectStatus | null;
+  /** When the project runs, as its note says (`start` and `end`). Either can be missing. */
+  start: When | null;
+  end: When | null;
+}
+
+/**
+ * Read a project status the way people write it: "on track", "At risk", "red", "done"…
+ * Words that only say the project is running ("active", "planning") aren't a status: Cairn works that out.
+ */
+export function parseProjectStatus(value: unknown): ProjectStatus | null {
+  if (typeof value !== 'string') return null;
+  const s = value.toLowerCase().replace(/[^a-z]/g, '');
+  if (['ontrack', 'green', 'good'].includes(s)) return 'on-track';
+  if (['atrisk', 'amber', 'yellow', 'orange', 'risky', 'watch'].includes(s)) return 'at-risk';
+  if (['offtrack', 'red', 'late', 'blocked', 'behind', 'critical'].includes(s)) return 'off-track';
+  if (['done', 'complete', 'completed', 'finished', 'shipped', 'closed'].includes(s)) return 'done';
+  return null;
+}
+
+/**
+ * A project's own dates: `start` and `end`. Other dates in a project note (`date`, `due`) are
+ * left alone: they're often when the note was made or a deadline for something else.
+ */
+function projectDates(fm: Record<string, unknown> | null | undefined): { start: When | null; end: When | null } {
+  if (!fm) return { start: null, end: null };
+  const start = parseWhen(fm.start ?? fm.from);
+  const end = parseWhen(fm.end ?? fm.until);
+  return { start, end: end && (!start || end.to >= start.from) ? end : null };
 }
 
 export interface TimelineData {
@@ -151,7 +189,7 @@ function linkValues(value: unknown): string[] {
 }
 
 /** The last date of a span: the end of a period, or the date itself. */
-function lastWhen(span: Span): When | null {
+export function lastWhen(span: Span): When | null {
   if (span.kind === 'none' || !span.start) return null;
   return span.kind === 'period' && span.end ? span.end : span.start;
 }
@@ -257,7 +295,11 @@ export function collectTimeline(): TimelineData {
     const endLink = isPhase ? linkValue(fm.end ?? fm.until) : null;
     const own = endLink ? { ...fm, end: undefined, until: undefined } : fm;
     const { span, dateKey } = spanFromProps(own);
-    const base = { path, file, title: typeof fm.title === 'string' && fm.title.trim() ? fm.title.trim() : file.basename, span, dateKey, project: resolveRef(fm.project ?? fm.projects, path) };
+    const baseline = fm.baseline != null && fm.baseline !== '' ? parseSpanText(fm.baseline) : null;
+    const base = {
+      path, file, title: typeof fm.title === 'string' && fm.title.trim() ? fm.title.trim() : file.basename, span, dateKey, project: resolveRef(fm.project ?? fm.projects, path),
+      baseline: baseline && baseline.kind !== 'none' && !baseline.invalid ? baseline : null,
+    };
     if (isMilestone) {
       const phase = resolveRef(fm.phase, path);
       const m: Milestone = { ...base, type: 'milestone', reached: isReached(fm), phasePath: phase?.path ?? null, tasksDone: 0, tasksTotal: 0, openTasks: [] };
@@ -369,7 +411,7 @@ export function collectTimeline(): TimelineData {
         if (m?.type !== 'milestone') continue;
         m.tasksTotal++;
         if (tasks.isCompleted(t)) m.tasksDone++;
-        else m.openTasks.push({ title: t.title, path: t.path });
+        else m.openTasks.push({ title: t.title, path: t.path, due: t.due });
       }
     }
   }
@@ -378,7 +420,11 @@ export function collectTimeline(): TimelineData {
   const laneFor = (ref: Ref | null): Lane => {
     const key = ref?.key ?? '';
     let lane = lanes.get(key);
-    if (!lane) lanes.set(key, (lane = { key, name: ref?.name ?? 'No project', path: ref?.path ?? null, phases: [], milestones: [] }));
+    if (!lane) {
+      const fm = (ref?.path ? app.vault.meta.get(ref.path)?.frontmatter : null) as Record<string, unknown> | null | undefined;
+      lane = { key, name: ref?.name ?? 'No project', path: ref?.path ?? null, phases: [], milestones: [], status: parseProjectStatus(fm?.status), ...projectDates(fm) };
+      lanes.set(key, lane);
+    }
     return lane;
   };
   for (const p of phases) laneFor(p.project).phases.push(p);
@@ -567,6 +613,80 @@ export async function settleAfter(before: TimelineData, written: () => Set<strin
     prev = now;
   }
   return [...moved.values()];
+}
+
+// ------------------------------------------------------------------ slipping
+
+export interface Slip {
+  /** How many days later (or, below zero, earlier) than first planned. */
+  days: number;
+  was: When;
+  now: When;
+}
+
+/**
+ * How far something has moved from the first date it was given. Sharpening a date
+ * inside the window it had ("Q2" to "May 14") isn't slipping; only leaving it is.
+ * For a phase it's the end that counts: that's when the work is done.
+ */
+export function slipOf(item: TimelineItem): Slip | null {
+  if (!item.baseline || item.span.kind === 'none') return null;
+  const was = lastWhen(item.baseline);
+  const now = lastWhen(item.span);
+  if (!was || !now || (now.from <= was.to && now.to >= was.from)) return null;
+  const days = Math.round((now.from + now.to) / 2 - (was.from + was.to) / 2);
+  return days ? { days, was, now } : null;
+}
+
+/** Write (or with null, remove) the date something was first planned for. */
+export async function setBaseline(item: { path: string }, span: Span | null): Promise<void> {
+  await updateFrontmatter(item.path, (doc) => {
+    if (span && span.kind !== 'none') doc.set('baseline', spanToString(span));
+    else if (doc.has('baseline')) doc.delete('baseline');
+  });
+}
+
+/**
+ * The first time a date changes, keep what it was as its baseline. Everything that
+ * moved counts, so a phase pushed along by what it waits for gets one too.
+ */
+export async function recordBaselines(before: TimelineData, after: TimelineData): Promise<void> {
+  for (const item of after.byPath.values()) {
+    const old = before.byPath.get(item.path);
+    if (!old || old.baseline || item.baseline || old.span.kind === 'none' || old.span.invalid) continue;
+    if (spanToString(old.span) === spanToString(item.span)) continue;
+    await setBaseline(item, old.span);
+  }
+}
+
+// ------------------------------------------------------------------ projects
+
+/** The project's note, made in the timeline folder if it doesn't exist yet. */
+export async function ensureProjectNote(lane: Lane): Promise<string> {
+  if (lane.path && app.vault.getFile(lane.path)) return lane.path;
+  const folder = timelineSettings().folder.replace(/^\/|\/$/g, '');
+  if (folder && !app.vault.isFolder(folder)) await app.vault.createFolder(folder);
+  const file = await app.vault.create(app.vault.availablePath(folder, lane.name, 'md'), `# ${lane.name}\n`);
+  return file.path;
+}
+
+export async function setProjectStatus(lane: Lane, status: ProjectStatus | null): Promise<void> {
+  const path = await ensureProjectNote(lane);
+  await updateFrontmatter(path, (doc) => {
+    if (status) doc.set('status', PROJECT_STATUS_LABEL[status].toLowerCase());
+    else if (doc.has('status')) doc.delete('status');
+  });
+}
+
+export async function setProjectDates(lane: Lane, start: When | null, end: When | null): Promise<void> {
+  const path = await ensureProjectNote(lane);
+  await updateFrontmatter(path, (doc) => {
+    for (const k of ['from', 'until']) if (doc.has(k)) doc.delete(k);
+    if (start) doc.set('start', whenToString(start));
+    else if (doc.has('start')) doc.delete('start');
+    if (end) doc.set('end', whenToString(end));
+    else if (doc.has('end')) doc.delete('end');
+  });
 }
 
 export async function setReached(m: { path: string }, reached: boolean): Promise<void> {

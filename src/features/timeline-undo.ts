@@ -54,7 +54,8 @@ class TimelineHistory {
     const before = new Map<string, string>();
     this.current = before;
     const off = app.vault.on('before-change', (path: string, previous: string, origin?: unknown) => {
-      if (origin === 'timeline' && !before.has(path)) before.set(path, previous);
+      // Ticking a task from the timeline is written by the tasks module, so its writes count too while a step runs.
+      if ((origin === 'timeline' || origin === 'tasks') && !before.has(path)) before.set(path, previous);
     });
     try {
       return await fn();

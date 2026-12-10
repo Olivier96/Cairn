@@ -1,7 +1,7 @@
 import { h, icon, clear } from '../ui/dom';
-import type { Lane, Milestone, Phase, Step, TimelineData, TimelineItem } from './timeline-data';
-import { keepAfter, waitsFor } from './timeline-data';
-import { Edge, Precision, Span, dayNum, endWhenOf, formatSpan, whenToString, parts, pointSpan, sharpness, shiftSpan, stretchSpan, todayNum, toggleEdge, windowOf } from './timeline-dates';
+import type { Lane, Milestone, Phase, ProjectStatus, Step, TimelineData, TimelineItem } from './timeline-data';
+import { PROJECT_STATUS_LABEL, keepAfter, lastWhen, slipOf, waitsFor } from './timeline-data';
+import { Edge, Precision, Span, dayNum, endWhenOf, formatSpan, formatWhen, whenToString, parts, pointSpan, sharpness, shiftSpan, stretchSpan, todayNum, toggleEdge, windowOf } from './timeline-dates';
 
 export interface ViewWindow {
   start: number;
@@ -29,6 +29,8 @@ export interface LaneOptions {
   onLinkAfter?: (phase: Phase, target: TimelineItem) => void;
   /** Add something to a lane: from its + button (`anchor` is the button) or by double-clicking at `day`. */
   onAdd?: (lane: Lane, day: number | null, anchor?: HTMLElement) => void;
+  /** The project's name was clicked: show the project. Without it, clicking opens the project note. */
+  onSelectLane?: (lane: Lane) => void;
 }
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -69,7 +71,7 @@ export function isOverdue(item: TimelineItem): boolean {
   return !item.reached && item.span.kind !== 'none' && item.span.to < todayNum();
 }
 
-function amount(n: number): string {
+export function amount(n: number): string {
   if (n < 14) return `${n} day${n === 1 ? '' : 's'}`;
   if (n < 63) return `${Math.round(n / 7)} weeks`;
   if (n < 700) {
@@ -121,6 +123,93 @@ export function nextUp(ms: Milestone[], today = todayNum()): Milestone | null {
     if (!best || m.span.from < best.span.from || (m.span.from === best.span.from && m.span.to < best.span.to)) best = m;
   }
   return best;
+}
+
+/** "2 months later", "3 weeks earlier". A slip between rough dates ("April" to "June") is told in months. */
+export function slipText(days: number, rough = false): string {
+  const n = Math.abs(days);
+  const m = Math.max(1, Math.round(n / 30.44));
+  const size = rough && n >= 21 ? `${m} month${m === 1 ? '' : 's'}` : amount(n);
+  return `${size} ${days > 0 ? 'later' : 'earlier'}`;
+}
+
+/** The slip of an item in words, months for rough dates. */
+export function slipWords(slip: { days: number; was: { precision: Precision }; now: { precision: Precision } }): string {
+  const rough = (p: Precision) => p !== 'day' && p !== 'week';
+  return slipText(slip.days, rough(slip.was.precision) || rough(slip.now.precision));
+}
+
+/** "was Mar" next to something that moved off its first date. */
+function wasLabel(item: TimelineItem): string {
+  const slip = slipOf(item);
+  return slip ? `was ${formatWhen(slip.was, true)}` : '';
+}
+
+/** "3 weeks ago" for something already behind us. */
+export function ago(n: number): string {
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${amount(n)} ago`;
+}
+
+// ------------------------------------------------------------------ projects
+
+export interface Health {
+  /** What the plan says: done, off track (something late), at risk (slipped, out of order, behind on tasks), or on track. */
+  status: ProjectStatus | null;
+  reasons: string[];
+  late: TimelineItem[];
+  slipped: TimelineItem[];
+}
+
+/** Work out how a project is going from its milestones and phases. */
+export function projectHealth(lane: Lane, today = todayNum()): Health {
+  const items: TimelineItem[] = [...lane.milestones, ...lane.phases];
+  if (!items.length) return { status: null, reasons: [], late: [], slipped: [] };
+  const finished = (i: TimelineItem) => (i.type === 'milestone' ? i.reached : phaseState(i, today) === 'done');
+  const late = items.filter((i) => isOverdue(i));
+  const slipped = items.filter((i) => !finished(i) && (slipOf(i)?.days ?? 0) > 0);
+  const conflicts = lane.phases.filter((p) => p.conflict && !finished(p));
+  const end = lane.end ? lane.end.to : null;
+  const over = end == null ? [] : items.filter((i) => !finished(i) && i.span.kind !== 'none' && i.span.from > end);
+  const next = nextUp(lane.milestones, today);
+  const behind = next && next.tasksTotal > 0 && next.span.from - today <= 14 && next.tasksDone / next.tasksTotal < 0.5 ? next : null;
+  const reasons: string[] = [];
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  if (late.length) reasons.push(`${n(late.length, 'item')} late`);
+  if (over.length) reasons.push(`${n(over.length, 'item')} after the project's end`);
+  if (slipped.length) reasons.push(`${n(slipped.length, 'item')} slipped`);
+  if (conflicts.length) reasons.push(`${n(conflicts.length, 'phase')} starting too early`);
+  if (behind) reasons.push(`${behind.title} is ${milestoneRel(behind, today)} with ${behind.tasksDone} of ${behind.tasksTotal} tasks done`);
+  const status: ProjectStatus = items.every(finished) ? 'done' : late.length || over.length ? 'off-track' : slipped.length || conflicts.length || behind ? 'at-risk' : 'on-track';
+  return { status, reasons: status === 'done' ? ['everything is reached or finished'] : reasons, late, slipped };
+}
+
+/** When a project runs: the dates in its note, filled in from its first and last item where the note has none. */
+export function projectRange(lane: Lane): { from: number; to: number; own: boolean } | null {
+  const dated = [...lane.milestones, ...lane.phases].filter((i) => i.span.kind !== 'none');
+  const from = lane.start?.from ?? (dated.length ? Math.min(...dated.map((i) => i.span.from)) : null);
+  const to = lane.end?.to ?? (dated.length ? Math.max(...dated.map((i) => i.span.to)) : null);
+  if (from == null || to == null) return null;
+  return { from, to: Math.max(from, to), own: !!(lane.start || lane.end) };
+}
+
+/** "Jan – Sep 2027", "Nov 2026 – Mar 2027". */
+export function rangeText(r: { from: number; to: number }): string {
+  const a = parts(r.from);
+  const b = parts(r.to);
+  if (a.y === b.y && a.m === b.m) return `${MONTH_SHORT[a.m]} ${a.y}`;
+  return a.y === b.y ? `${MONTH_SHORT[a.m]} – ${MONTH_SHORT[b.m]} ${b.y}` : `${MONTH_SHORT[a.m]} ${a.y} – ${MONTH_SHORT[b.m]} ${b.y}`;
+}
+
+/** A project's status as a small pill. One worked out by Cairn (not set in the note) is dashed. */
+export function statusPill(lane: Lane, health = projectHealth(lane)): HTMLElement | null {
+  const st = lane.status ?? health.status;
+  if (!st) return null;
+  const auto = !lane.status;
+  const why = health.reasons.length ? health.reasons.join(', ') : 'nothing late or slipped';
+  return h('span', {
+    class: `tl-status-pill is-${st}${auto ? ' is-auto' : ''}`,
+    title: auto ? `Worked out from the plan: ${why}. Set it yourself in the project's details.` : `Set in the project note.${health.status && health.status !== st ? ` From the plan it looks ${PROJECT_STATUS_LABEL[health.status].toLowerCase()}: ${why}.` : ''}`,
+  }, PROJECT_STATUS_LABEL[st]);
 }
 
 /** How exact the plan is overall, 0 to 100. */
@@ -233,12 +322,18 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
     shown++;
 
     const laneEl = h('div', { class: 'tl-lane', dataset: { lane: lane.key } });
-    const name = lane.path
-      ? h('button', { class: 'tl-lane-name', type: 'button', title: 'Open project note', onclick: (e: MouseEvent) => o.onOpen(lane.path!, e.ctrlKey || e.metaKey) }, lane.name)
-      : h('span', { class: 'tl-lane-name' }, lane.name);
+    const selectable = !!o.onSelectLane && lane.key !== '';
+    const name = selectable
+      ? h('button', { class: 'tl-lane-name', type: 'button', title: 'Show this project', onclick: () => o.onSelectLane!(lane) }, lane.name)
+      : lane.path
+        ? h('button', { class: 'tl-lane-name', type: 'button', title: 'Open project note', onclick: (e: MouseEvent) => o.onOpen(lane.path!, e.ctrlKey || e.metaKey) }, lane.name)
+        : h('span', { class: 'tl-lane-name' }, lane.name);
     const exact = lane.milestones.filter((m) => m.span.exact).length;
     const reached = lane.milestones.filter((m) => m.reached).length;
-    const head = h('div', { class: 'tl-lane-head' }, name,
+    const range = lane.key ? projectRange(lane) : null;
+    const head = h('div', { class: `tl-lane-head${o.selected === `lane:${lane.key}` ? ' is-selected' : ''}` }, name,
+      lane.key ? statusPill(lane) : null,
+      range ? h('span', { class: `tl-lane-range${range.own ? ' is-own' : ''}`, title: range.own ? 'The dates in the project note' : 'From its first to its last milestone or phase. Set dates in the project\'s details.' }, rangeText(range)) : null,
       h('span', { class: 'tl-lane-meta' }, `${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} · ${exact} exact${reached ? ` · ${reached} reached` : ''}`));
     if (!o.compact && o.onAdd) {
       const add: HTMLElement = h('button', { class: 'clickable-icon tl-lane-add', type: 'button', title: `Add a milestone or phase to ${lane.name}`, 'aria-label': `Add a milestone or phase to ${lane.name}`, onclick: () => o.onAdd!(lane, null, add) }, icon('Plus', 14));
@@ -266,15 +361,18 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       const own = p.steps.filter((s) => !s.milestonePath);
       const st = phaseState(p, today);
       const rel = phaseRel(p, today);
+      const was = wasLabel(p);
+      const slip = slipOf(p);
       const bar = h('button', {
         class: `tl-phase${p.endsAt ? ' ends-at' : ''}${p.after.length && !p.afterCycle ? ' has-after' : ''}${p.conflict ? ' has-conflict' : ''}${itemClasses(p, o.selected)}`, type: 'button', dataset: { path: p.path, state: st ?? '' },
-        title: `${p.title} · ${formatSpan(p.span)}${rel ? ` · ${rel}` : ''}${p.steps.length ? ` · ${p.stepsDone} of ${p.steps.length} steps done` : ''}`,
+        title: `${p.title} · ${formatSpan(p.span)}${rel ? ` · ${rel}` : ''}${p.steps.length ? ` · ${p.stepsDone} of ${p.steps.length} steps done` : ''}${slip ? ` · ends ${slipWords(slip)} than first planned (${formatWhen(slip.was)})` : ''}`,
         style: { left: px(x1), width: px(x2 - x1), top: px(r * PHASE_ROW) },
       }, ...segments(fuzzOf(p.span, x, x1, x2)),
-        h('span', { class: 'tl-phase-label' }, p.title, p.steps.length ? h('span', { class: 'tl-phase-count' }, `${p.stepsDone}/${p.steps.length}`) : null));
+        h('span', { class: 'tl-phase-label' }, p.title, p.steps.length ? h('span', { class: 'tl-phase-count' }, `${p.stepsDone}/${p.steps.length}`) : null, was ? h('span', { class: `tl-was${slip!.days > 0 ? ' is-later' : ''}` }, was) : null));
       wireItem(bar, p, o, W, total, track, data);
       if (editable && x2 - x1 >= 20) addEdges(bar, bar, p, edges, p.span.from < o.win.start, p.span.to > o.win.end);
       track.appendChild(bar);
+      if (slip && p.path === o.selected) ghost(track, p, x, W, r * PHASE_ROW, 26);
       bars.set(p.path, r * PHASE_ROW);
       placed.set(p.path, bar);
       if (p.span.to <= o.win.end) ends.push({ p, el: bar, x: x2 });
@@ -295,7 +393,9 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       const whenText = formatSpan(m.span, true);
       // The next one up and the late ones say how far off they are.
       const rel = m === next || isOverdue(m) ? milestoneRel(m, today) : '';
-      const tw = textWidth(m.title, true) + 8 + textWidth(whenText) + (rel ? 6 + textWidth(rel, true) : 0);
+      const was = wasLabel(m);
+      const slip = slipOf(m);
+      const tw = textWidth(m.title, true) + 8 + textWidth(whenText) + (rel ? 6 + textWidth(rel, true) : 0) + (was ? 6 + textWidth(was) : 0);
       const isDay = m.span.kind === 'point' && m.span.exact;
       let x1: number;
       let shapeW: number;
@@ -318,19 +418,20 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       if (r < 0) r = msRows.push(0) - 1;
       msRows[r] = occEnd;
 
-      const label = h('span', { class: 'tl-ms-label' }, h('b', null, m.title), h('span', { class: 'tl-ms-when' }, whenText), rel ? h('span', { class: 'tl-ms-rel' }, rel) : null);
+      const label = h('span', { class: 'tl-ms-label' }, h('b', null, m.title), h('span', { class: 'tl-ms-when' }, whenText), rel ? h('span', { class: 'tl-ms-rel' }, rel) : null, was ? h('span', { class: `tl-was${slip!.days > 0 ? ' is-later' : ''}` }, was) : null);
       const shape = isDay
         ? h('span', { class: 'tl-diamond' })
         : h('span', { class: 'tl-pill', style: { width: px(shapeW) } }, ...segments(fuzzOf(m.span, x, x1, x1 + shapeW)), inside ? label : null);
       const el = h('button', {
         class: `tl-ms ${isDay ? 'is-day' : m.span.kind === 'period' ? 'is-period' : 'is-rough'}${flipped ? ' is-flipped' : ''}${itemClasses(m, o.selected, next)}`,
         type: 'button', dataset: { path: m.path, precision: m.span.start?.precision ?? '' },
-        title: `${m.title} · ${formatSpan(m.span)}${milestoneRel(m, today) ? ` · ${milestoneRel(m, today)}` : ''}${m.tasksTotal ? ` · ${m.tasksDone} of ${m.tasksTotal} tasks done` : ''}`,
+        title: `${m.title} · ${formatSpan(m.span)}${milestoneRel(m, today) ? ` · ${milestoneRel(m, today)}` : ''}${m.tasksTotal ? ` · ${m.tasksDone} of ${m.tasksTotal} tasks done` : ''}${slip ? ` · ${slipWords(slip)} than first planned (${formatWhen(slip.was)})` : ''}`,
         style: { left: px(occStart), top: px(phaseH + r * MS_ROW) },
       }, shape, inside ? null : label);
       wireItem(el, m, o, W, total, track, data);
       if (editable && !isDay && shapeW >= 24) addEdges(el, shape, m, edges, m.span.from < o.win.start, m.span.to > o.win.end);
       track.appendChild(el);
+      if (slip && m.path === o.selected) ghost(track, m, x, W, phaseH + r * MS_ROW + 2, 20);
       placed.set(m.path, shape);
       anchors.push({ m, el, x: isDay ? x(m.span.from + 0.5) : Math.min(W, x(m.span.to + 1)), top: phaseH + r * MS_ROW });
     }
@@ -385,6 +486,20 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
   if (!shown) body.appendChild(h('div', { class: 'pane-empty' }, 'No milestones or phases to show here yet.'));
   drawAfterLines(body, data, placed);
   return true;
+}
+
+/** Where a selected item was first planned: a faint outline, so you can see how far it moved. */
+function ghost(track: HTMLElement, item: TimelineItem, x: (d: number) => number, W: number, top: number, height: number): void {
+  const b = item.baseline;
+  if (!b || b.kind === 'none') return;
+  const end = lastWhen(b)!;
+  // A phase's ghost is its first planned stretch; a milestone's is the window it was first given.
+  const from = item.type === 'phase' ? b.from : end.from;
+  const x1 = Math.max(0, x(from));
+  const x2 = Math.min(W, Math.max(x(end.to + 1), x1 + 12));
+  if (x2 <= 0 || x1 >= W) return;
+  track.appendChild(h('span', { class: 'tl-ghost', style: { left: px(x1), width: px(x2 - x1), top: px(top), height: px(height) }, title: `First planned: ${formatSpan(b)}` },
+    x2 - x1 >= 64 ? h('span', { class: 'tl-ghost-label' }, 'first planned') : null));
 }
 
 let arrowSeq = 0;
@@ -746,7 +861,7 @@ export function renderAgenda(root: HTMLElement, data: TimelineData, o: AgendaOpt
     const el = h('button', { class: `tl-agenda-row${e.step ? ' is-step' : ''}${e.step ? '' : itemClasses(it, o.selected, next)}`, type: 'button', dataset: { path: it.path } },
       h('span', { class: 'tl-agenda-glyph' }, glyph),
       h('span', { class: 'tl-agenda-title' }, e.step ? e.step.text : it.title, e.step ? h('span', { class: 'tl-agenda-sub' }, it.title) : it.type === 'phase' ? h('span', { class: 'tl-agenda-sub' }, waits.length ? `Phase · after ${waits.join(', ')}` : 'Phase') : null),
-      h('span', { class: 'tl-agenda-when' }, agendaWhen(e.span), rel ? h('span', { class: 'tl-agenda-rel' }, `${next ? 'Next up · ' : ''}${rel}`) : null),
+      h('span', { class: 'tl-agenda-when' }, agendaWhen(e.span), rel ? h('span', { class: 'tl-agenda-rel' }, `${next ? 'Next up · ' : ''}${rel}`) : null, !e.step && wasLabel(it) ? h('span', { class: `tl-was${slipOf(it)!.days > 0 ? ' is-later' : ''}` }, wasLabel(it)) : null),
       h('span', { class: 'tl-agenda-progress' }, progress),
       h('span', { class: 'tl-agenda-lane' }, e.lane));
     el.addEventListener('click', () => o.onSelect(it));

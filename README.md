@@ -62,7 +62,7 @@ npm run app
 | Composer & blocks | Extract selection to a new note, merge notes, copy link/embed to a block (creates `^ids`), block autocomplete (`[[Note#^`, `[[^^`) |
 | Safety | File recovery: earlier versions of every note (even deleted ones) with diff and restore |
 | Output & look | Export to PDF, CSS snippets (`.obsidian/snippets` works), Vim key bindings |
-| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps) that can end at a milestone, milestones that start rough and get sharper, drag to move or stretch, phases that wait for each other (`after:`) and push what comes after, "next up" countdowns and phase states (finished, in progress, running late), undo for every change, a "no date yet" tray you drag onto the lanes or Agenda months, and ` ```timeline ` blocks inside notes |
+| Timeline | Year plan built from your notes: a lane per project, phases as bars (the bullets in a phase note are its steps) that can end at a milestone, milestones that start rough and get sharper, drag to move or stretch, phases that wait for each other (`after:`) and push what comes after, "next up" countdowns and phase states (finished, in progress, running late), slip tracking ("was March, now May"), project status and dates, a Feed view of one project, undo for every change, a "no date yet" tray you drag onto the lanes or Agenda months, and ` ```timeline ` blocks inside notes |
 | Daily notes & templates | Today / previous / next daily note, template insertion with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` |
 | Tasks | TaskNotes-compatible task notes: list, kanban and agenda views, natural-language quick add, reads `.obsidian/plugins/tasknotes/data.json` |
 
@@ -74,7 +74,7 @@ Open it from the ribbon or with the command **Timeline: Open timeline**. It is b
 - **Phase:** a stretch of work you're in, like "Build": a note tagged `#phase`. The bullets in it (under a `## Track` heading if there is one) are the steps along the phase. Start a bullet with a date to place it, tick it to mark it done, or link a milestone note to tie that milestone to the phase.
 - **A phase can end at a milestone:** write `end: "[[Beta live]]"`, pick the milestone under **Ends at** in the side panel, or drag the end of the bar onto the milestone. The phase then ends whenever that milestone is: move the milestone and the bar stretches with it; move the phase and the milestone comes along.
 - **A phase can wait for another:** write `after: "[[Design]]"` (or a list, `after: ["[[Design]]", "[[Sign-off]]"]`), pick it under **Starts after** in the side panel, or drag the start of the bar onto the end of a phase or onto a milestone. It then can't start before that phase is finished (or that milestone is reached). If the one it waits for slips, it is pushed later, and so is whatever waits for it, keeping their lengths. A phase with `after:` but no start of its own simply starts right after it. Dependencies are drawn as arrows between the bars; one that has been broken by hand shows in red, with a button in the panel to fix it.
-- **Project:** `project: "[[Some project]]"` on a milestone or phase puts it in that project's lane.
+- **Project:** `project: "[[Some project]]"` on a milestone or phase puts it in that project's lane. Click the project's name to see how it's going (more below).
 
 Dates go in `date` (or `start` and `end` for a period) and can be as exact as you know them:
 
@@ -95,9 +95,15 @@ On the lanes you can drag a bar or milestone to move it, or drag either end of a
 
 The toolbar shows what's **next up** (the next milestone, with a countdown like "in 9 days") and how many items are running late; click either to jump to it. The next milestone in each lane is marked, and late milestones say how late they are. Phases show their state: **finished** (end milestone reached or all steps ticked), **in progress**, **not started**, or **running late** (its end has passed with steps still open). The Agenda lists the same countdowns.
 
-Every change made in the timeline (moving, stretching, linking, editing in the panel, ticking steps) can be undone with **Ctrl+Z** and redone with **Ctrl+Shift+Z** (or the arrows in the toolbar), including everything a change pushed along with it. If a note was edited elsewhere in the meantime, Cairn won't overwrite it and tells you which note changed. Adding new milestones or phases isn't part of undo; delete the note to remove one.
+**Projects.** Each lane shows the project's status and when it runs. Set the status in the project's details (click its name): **On track**, **At risk**, **Off track** or **Done**, saved in the project note as `status: at risk`. Until you set one, Cairn works it out from the plan and shows it dashed: off track when something is late or planned after the project's end, at risk when something slipped, a phase starts too early, or the next milestone is close with most of its tasks still open. The project's dates are `start` and `end` in its note; without them the lane shows the span from its first to its last item. If a project has no note yet, setting a status or dates creates one.
 
-Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `project:`, `year:` (or `from:` and `months:`) and `view: agenda`; lines that start with `-` are quick milestones typed right in the block.
+**Slips.** The first time a date moves in the timeline, Cairn keeps the old one in the note as `baseline: 2027-03`. When something then lands outside its first window, it shows "was March" next to it, the panel says how far it slipped ("April 2027 → June 2027 · 2 months later"), and while it's selected its first spot is outlined on the lane. Sharpening a rough date inside its window ("Q2" to "May 14") isn't a slip. **Make June the plan** accepts a new date, and **Make today's dates the plan** in a project's details starts a fresh baseline for everything in it.
+
+**Feed.** The third view tells one project top to bottom, like a story: month by month, today in between, each milestone as a card with its tasks done, the next one up with its open tasks (tick them right there, or add one), and phases in between with their steps. Click a diamond to mark a milestone reached. Pick the project in the toolbar.
+
+Every change made in the timeline (moving, stretching, linking, editing in the panel, ticking steps and tasks, setting a project's status or dates) can be undone with **Ctrl+Z** and redone with **Ctrl+Shift+Z** (or the arrows in the toolbar), including everything a change pushed along with it. If a note was edited elsewhere in the meantime, Cairn won't overwrite it and tells you which note changed. Adding new milestones or phases isn't part of undo; delete the note to remove one.
+
+Inside a note, a ` ```timeline ` block shows a compact timeline. Options are `project:`, `year:` (or `from:` and `months:`) and `view: agenda` or `view: feed`; lines that start with `-` are quick milestones typed right in the block.
 
 ## Keyboard shortcuts
 
