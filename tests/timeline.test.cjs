@@ -87,9 +87,9 @@ module.exports = async (t) => {
   // ---------------------------------------------------------------- reached, phase steps
   await ms('Exact day').click();
   await settle();
-  await panel.locator('button', { hasText: 'Mark reached' }).click();
+  await panel.locator('button', { hasText: 'Mark as passed' }).click();
   await settle();
-  t.check('"Mark reached" is saved in the note and shown', /status: reached/.test(await fm('TL/Exact day.md')) && (await cls('Exact day')).includes('is-reached'));
+  t.check('"Mark as passed" is saved in the note and shown', /status: passed/.test(await fm('TL/Exact day.md')) && (await cls('Exact day')).includes('is-reached'));
   await lane.locator('.tl-phase').click();
   await settle();
   t.check('a phase shows its track of steps', (await panel.locator('.tl-list-row.is-step').count()) === 4 && (await panel.locator('.tl-panel-label', { hasText: 'Track' }).innerText()).toLowerCase().includes('2 of 4'));
@@ -180,10 +180,10 @@ module.exports = async (t) => {
   await page.locator('.tl-new-modal input[aria-label="When"]').fill('2031-11');
   t.check('the form says how it read the date', (await page.locator('.tl-new-modal .tl-panel-note').innerText()).includes('November 2031'));
   await page.locator('.tl-new-modal button', { hasText: 'Create' }).click();
-  await page.waitForFunction(() => window.cairn.vault.getFile('Milestones/Created one.md'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.cairn.vault.getFile('TL/Created one.md'), null, { timeout: 5000 }).catch(() => {});
   await settle();
-  const created = (await fileText(page, 'Milestones/Created one.md')) ?? '';
-  t.check('a new milestone becomes a note with tag, project and date', /tags: \[milestone\]/.test(created) && created.includes('project: "[[Apollo]]"') && /date: 2031-11/.test(created) && (await page.locator('.tl-ms[data-path="Milestones/Created one.md"]').count()) === 1, created);
+  const created = (await fileText(page, 'TL/Created one.md')) ?? '';
+  t.check('a new milestone becomes a note in its timeline folder, with tag, project and date', /tags: \[milestone\]/.test(created) && created.includes('project: "[[Apollo]]"') && /date: 2031-11/.test(created) && (await page.locator('.tl-ms[data-path="TL/Created one.md"]').count()) === 1, created);
 
   await page.locator('.tl-toolbar button', { hasText: 'New' }).click();
   await page.locator('.menu-item', { hasText: 'New phase' }).click();
@@ -193,9 +193,9 @@ module.exports = async (t) => {
   await page.locator('.tl-new-modal input[aria-label="To"]').fill('2031-10-15');
   t.check('a new phase asks for a start and an end', (await page.locator('.tl-new-modal .tl-panel-note').innerText()).includes('Oct 15'));
   await page.locator('.tl-new-modal button', { hasText: 'Create' }).click();
-  await page.waitForFunction(() => window.cairn.vault.getFile('Milestones/Testing phase.md'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.cairn.vault.getFile('TL/Testing phase.md'), null, { timeout: 5000 }).catch(() => {});
   await settle();
-  const newPhase = (await fileText(page, 'Milestones/Testing phase.md')) ?? '';
+  const newPhase = (await fileText(page, 'TL/Testing phase.md')) ?? '';
   t.check('…and saves them as start and end', /tags: \[phase\]/.test(newPhase) && /start: 2031-09\n/.test(newPhase) && /end: 2031-10-15\n/.test(newPhase), newPhase);
 
   await page.evaluate(() => window.cairn.vault.create('TL/Loose phase.md', '---\ntags: [phase]\nproject: "[[Apollo]]"\n---\n'));
@@ -243,7 +243,7 @@ module.exports = async (t) => {
   await dragInAgenda(undatedRow, agenda.locator('.tl-agenda-group[data-month="2031-11"]'));
   t.check('dropping one on a month gives it that month', /date: 2031-11\n/.test(await fm('TL/Bad date.md')) && (await agenda.locator('.tl-agenda-group[data-month="2031-11"] .tl-agenda-row', { hasText: 'Bad date' }).count()) === 1, await fm('TL/Bad date.md'));
   await dragInAgenda(agenda.locator('.tl-agenda-row.is-draggable', { hasText: 'Retrospective' }), agenda.locator('.tl-agenda-quarter', { hasText: 'Q4 2031' }));
-  t.check('dropping one on a quarter makes it "sometime that quarter"', /date: 2031-Q4\n/.test(await fm('Plan/Retrospective.md')), await fm('Plan/Retrospective.md'));
+  t.check('dropping one on a quarter makes it "sometime that quarter"', /date: 2031-Q4\n/.test(await fm('Work/Retrospective.md')), await fm('Work/Retrospective.md'));
 
   // ---------------------------------------------------------------- around today: next up, phase states, waiting, undo
   const D = await page.evaluate(() => {
@@ -449,7 +449,7 @@ module.exports = async (t) => {
   await busy();
   const feed = page.locator('.view-timeline:not([hidden]) .tl-feed');
   const fi = (name) => feed.locator(`.tl-feed-item[data-path="TL/${name}.md"]`);
-  t.check('the feed shows the project of what was selected', (await feed.locator('.tl-feed-name').innerText()) === 'Hera' && (await feed.locator('.tl-feed-progress').innerText()).includes('1 of 3 reached'));
+  t.check('the feed shows the project of what was selected', (await feed.locator('.tl-feed-name').innerText()) === 'Hera' && (await feed.locator('.tl-feed-progress').innerText()).includes('1 of 3 passed'));
   const order = await feed.locator('.tl-feed-item, .tl-feed-today').evaluateAll((els) => els.map((e) => (e.classList.contains('tl-feed-today') ? 'today' : e.dataset.path)));
   t.check('it runs top to bottom with today in between', JSON.stringify(order) === JSON.stringify(['TL/H kickoff.md', 'today', 'TL/H beta.md', 'TL/H rough.md']), JSON.stringify(order));
   t.check('months head the groups', (await feed.locator('.tl-feed-month').count()) >= 2);
@@ -463,7 +463,7 @@ module.exports = async (t) => {
   t.check('…and undo opens it again', /status: open/.test(await fileText(page, 'TaskNotes/Tasks/H task.md')), await fileText(page, 'TaskNotes/Tasks/H task.md'));
   await fi('H beta').locator('button.tl-feed-mark').click();
   await busy();
-  t.check('the diamond marks a milestone reached', /status: reached/.test(await fm('TL/H beta.md')) && (await fi('H beta').getAttribute('class')).includes('is-reached') && (await feed.locator('.tl-feed-progress').innerText()).includes('2 of 3 reached'));
+  t.check('the diamond marks a milestone passed', /status: passed/.test(await fm('TL/H beta.md')) && (await fi('H beta').getAttribute('class')).includes('is-reached') && (await feed.locator('.tl-feed-progress').innerText()).includes('2 of 3 passed'));
   await shot(page, 'timeline-feed');
   await page.locator('.view-timeline:not([hidden]) .tl-feed-pick').selectOption({ label: 'Zeus' });
   await busy();
@@ -541,7 +541,7 @@ module.exports = async (t) => {
   await settle();
   await page.keyboard.press(' ');
   await busy();
-  t.check('Space marks the selected milestone reached', /status: reached/.test(await fm('TL/K day.md')), await fm('TL/K day.md'));
+  t.check('Space marks the selected milestone passed', /status: passed/.test(await fm('TL/K day.md')), await fm('TL/K day.md'));
   await page.keyboard.press('Escape');
   await settle();
   t.check('Esc lets go of the selection', (await selected()) === null && (await panel.locator('.tl-panel-hint').count()) === 1);

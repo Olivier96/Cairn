@@ -1,6 +1,6 @@
 import { h, icon, clear } from '../ui/dom';
-import type { Lane, Milestone, Phase, ProjectStatus, Step, TimelineData, TimelineItem } from './timeline-data';
-import { PROJECT_STATUS_LABEL, keepAfter, lastWhen, slipOf, waitsFor } from './timeline-data';
+import type { Deliverable, GateTask, Lane, Milestone, Phase, ProjectStatus, Step, TimelineData, TimelineItem } from './timeline-data';
+import { DELIVERABLE_LABEL, PROJECT_STATUS_LABEL, keepAfter, lastWhen, slipOf, waitsFor } from './timeline-data';
 import { Edge, Precision, Span, dayNum, endWhenOf, formatSpan, formatWhen, whenToString, parts, pointSpan, sharpness, shiftSpan, stretchSpan, todayNum, toggleEdge, windowOf } from './timeline-dates';
 
 export interface ViewWindow {
@@ -31,12 +31,25 @@ export interface LaneOptions {
   onAdd?: (lane: Lane, day: number | null, anchor?: HTMLElement) => void;
   /** The project's name was clicked: show the project. Without it, clicking opens the project note. */
   onSelectLane?: (lane: Lane) => void;
+  /** Show each timeline as a group with its own head (the All view). */
+  groups?: boolean;
+  /** Timelines folded to one line of markers. */
+  folded?: Set<string>;
+  onFold?: (timeline: string) => void;
+  /** Milestones whose tasks are shown under them; `allTasks` shows every one. */
+  openGates?: Set<string>;
+  allTasks?: boolean;
+  /** "3 tasks ▸" on a milestone was clicked: show or hide its tasks. */
+  onToggleGate?: (m: Milestone) => void;
+  onSelectTask?: (t: GateTask) => void;
 }
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const PHASE_ROW = 38;
 const MS_ROW = 30;
+const TASK_ROW = 32;
+const OUT_ROW = 30;
 const px = (n: number) => `${Math.round(n * 10) / 10}px`;
 
 let measure: CanvasRenderingContext2D | null = null;
@@ -68,7 +81,51 @@ export const PHASE_STATE_LABEL: Record<PhaseState, string> = { planned: 'Not sta
 
 export function isOverdue(item: TimelineItem): boolean {
   if (item.type === 'phase') return phaseState(item) === 'late';
-  return !item.reached && item.span.kind !== 'none' && item.span.to < todayNum();
+  return !isFinished(item) && item.span.kind !== 'none' && item.span.to < todayNum();
+}
+
+/** Done with: a milestone passed, a deliverable handed in, a phase finished. */
+export function isFinished(item: TimelineItem, today = todayNum()): boolean {
+  if (item.type === 'milestone') return item.reached;
+  if (item.type === 'deliverable') return item.status === 'submitted' || item.status === 'accepted';
+  return phaseState(item, today) === 'done';
+}
+
+/** How a deliverable stands against today: "due in 3 weeks", "4 days late". Empty once it's handed in. */
+export function deliverableRel(d: Deliverable, today = todayNum()): string {
+  const s = d.span;
+  if (isFinished(d) || s.kind === 'none' || !s.start) return '';
+  const due = s.kind === 'period' && s.end ? s.end : s.start;
+  if (due.to < today) return `${amount(today - due.to)} late`;
+  if (due.from > today) {
+    const n = due.from - today;
+    if (due.precision === 'day' && n === 1) return 'due tomorrow';
+    return `due in ${due.precision === 'day' ? '' : 'about '}${amount(n)}`;
+  }
+  return due.precision === 'day' ? 'due today' : `due ${THIS[due.precision]}`;
+}
+
+/** How anything stands against today, in words. */
+export function itemRel(item: TimelineItem, today = todayNum()): string {
+  return item.type === 'milestone' ? milestoneRel(item, today) : item.type === 'deliverable' ? deliverableRel(item, today) : phaseRel(item, today);
+}
+
+/** A task in words: "Needed for Gate" or "Waiting for Gate". */
+export function taskRelText(t: GateTask, data: TimelineData): string {
+  const m = data.byPath.get(t.milestone);
+  const name = m?.title ?? 'its milestone';
+  if (t.rel === 'before') return `Needed for ${name}`;
+  return t.waiting ? `Waiting for ${name}` : `After ${name}`;
+}
+
+/** "Planned", "Drafting · for Journal". */
+export function deliverableText(d: Deliverable): string {
+  return [DELIVERABLE_LABEL[d.status], d.kind, d.forWhom ? `for ${d.forWhom}` : ''].filter(Boolean).join(' · ');
+}
+
+/** A small icon of a sheet of paper: a deliverable. */
+export function docGlyph(cls = ''): HTMLElement {
+  return h('span', { class: `tl-doc${cls ? ` ${cls}` : ''}` }, h('i'), h('i'));
 }
 
 export function amount(n: number): string {
@@ -164,7 +221,7 @@ export interface Health {
 export function projectHealth(lane: Lane, today = todayNum()): Health {
   const items: TimelineItem[] = [...lane.milestones, ...lane.phases];
   if (!items.length) return { status: null, reasons: [], late: [], slipped: [] };
-  const finished = (i: TimelineItem) => (i.type === 'milestone' ? i.reached : phaseState(i, today) === 'done');
+  const finished = (i: TimelineItem) => isFinished(i, today);
   const late = items.filter((i) => isOverdue(i));
   const slipped = items.filter((i) => !finished(i) && (slipOf(i)?.days ?? 0) > 0);
   const conflicts = lane.phases.filter((p) => p.conflict && !finished(p));
@@ -274,7 +331,23 @@ function stepFractions(p: Phase, steps: Step[]): number[] {
 
 function itemClasses(item: TimelineItem, selected: string | null, next?: Milestone | null): string {
   const st = item.type === 'phase' ? phaseState(item) : null;
-  return `${item.path === selected ? ' is-selected' : ''}${item.type === 'milestone' && item.reached ? ' is-reached' : ''}${isOverdue(item) ? ' is-overdue' : ''}${st ? ` is-${st}` : ''}${next && item === next ? ' is-next' : ''}`;
+  const out = item.type === 'deliverable' ? ` is-${item.status}${item.waiting ? ' is-waiting' : ''}` : '';
+  return `${item.path === selected ? ' is-selected' : ''}${item.type === 'milestone' && item.reached ? ' is-reached' : ''}${isOverdue(item) ? ' is-overdue' : ''}${st ? ` is-${st}` : ''}${next && item === next ? ' is-next' : ''}${out}`;
+}
+
+/** The tasks shown under a lane's milestones, each with the stretch it's drawn over. */
+function laneTasks(lane: Lane, o: LaneOptions): { t: GateTask; from: number; to: number; guessed: boolean }[] {
+  const out: { t: GateTask; from: number; to: number; guessed: boolean }[] = [];
+  for (const m of lane.milestones) {
+    if (!o.allTasks && !o.openGates?.has(m.path)) continue;
+    const at = m.span.kind === 'none' ? null : endWhenOf(m.span);
+    for (const t of [...m.needed, ...m.waiting]) {
+      if (t.span.kind !== 'none') out.push({ t, from: t.span.from, to: t.span.to, guessed: false });
+      // No dates of its own: show it just before (needed) or just after (waiting) its milestone.
+      else if (at) out.push(t.rel === 'before' ? { t, from: at.from - 20, to: at.from, guessed: true } : { t, from: at.to + 1, to: at.to + 21, guessed: true });
+    }
+  }
+  return out.sort((a, b) => a.from - b.from || a.t.title.localeCompare(b.t.title));
 }
 
 /** Draw one row of months with a lane per project. Returns false when there's no room yet (not visible). */
@@ -315,15 +388,18 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
   let shown = 0;
   // Where each bar and milestone ended up, for the lines between things that wait for each other.
   const placed = new Map<string, HTMLElement>();
-  for (const lane of data.lanes) {
-    if (o.hidden?.has(lane.key)) continue;
+  const hue = new Map(data.timelines.map((t) => [t.key, t.color]));
+  const drawLane = (lane: Lane): HTMLElement | null => {
     const phases = lane.phases.filter((p) => inWin(p.span));
     const ms = lane.milestones.filter((m) => inWin(m.span));
-    const undated: TimelineItem[] = [...lane.phases, ...lane.milestones].filter((i) => i.span.kind === 'none');
-    if (o.compact && !phases.length && !ms.length && !undated.length) continue;
+    const outs = lane.deliverables.filter((d) => inWin(d.span));
+    const undated: TimelineItem[] = [...lane.phases, ...lane.milestones, ...lane.deliverables].filter((i) => i.span.kind === 'none');
+    if (o.compact && !phases.length && !ms.length && !outs.length && !undated.length) return null;
     shown++;
 
-    const laneEl = h('div', { class: 'tl-lane', dataset: { lane: lane.key } });
+    const laneEl = h('div', { class: 'tl-lane', dataset: { lane: lane.key, timeline: lane.timeline } });
+    const color = hue.get(lane.timeline);
+    if (color) laneEl.style.setProperty('--tl-hue', color);
     const selectable = !!o.onSelectLane && lane.key !== '';
     const name = selectable
       ? h('button', { class: 'tl-lane-name', type: 'button', title: 'Show this project', onclick: () => o.onSelectLane!(lane) }, lane.name)
@@ -332,13 +408,14 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
         : h('span', { class: 'tl-lane-name' }, lane.name);
     const exact = lane.milestones.filter((m) => m.span.exact).length;
     const reached = lane.milestones.filter((m) => m.reached).length;
+    const nOut = lane.deliverables.length;
     const range = lane.key ? projectRange(lane) : null;
     const head = h('div', { class: `tl-lane-head${o.selected === `lane:${lane.key}` ? ' is-selected' : ''}` }, name,
       lane.key ? statusPill(lane) : null,
       range ? h('span', { class: `tl-lane-range${range.own ? ' is-own' : ''}`, title: range.own ? 'The dates in the project note' : 'From its first to its last milestone or phase. Set dates in the project\'s details.' }, rangeText(range)) : null,
-      h('span', { class: 'tl-lane-meta' }, `${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} · ${exact} exact${reached ? ` · ${reached} reached` : ''}`));
+      h('span', { class: 'tl-lane-meta' }, `${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} · ${exact} exact${reached ? ` · ${reached} passed` : ''}${nOut ? ` · ${nOut} deliverable${nOut === 1 ? '' : 's'}` : ''}`));
     if (!o.compact && o.onAdd) {
-      const add: HTMLElement = h('button', { class: 'clickable-icon tl-lane-add', type: 'button', title: `Add a milestone or phase to ${lane.name}`, 'aria-label': `Add a milestone or phase to ${lane.name}`, onclick: () => o.onAdd!(lane, null, add) }, icon('Plus', 14));
+      const add: HTMLElement = h('button', { class: 'clickable-icon tl-lane-add', type: 'button', title: `Add a milestone, phase or deliverable to ${lane.name}`, 'aria-label': `Add to ${lane.name}`, onclick: () => o.onAdd!(lane, null, add) }, icon('Plus', 14));
       head.appendChild(add);
     }
     laneEl.appendChild(head);
@@ -374,6 +451,8 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       wireItem(bar, p, o, W, total, track, data);
       if (editable && x2 - x1 >= 20) addEdges(bar, bar, p, edges, p.span.from < o.win.start, p.span.to > o.win.end);
       track.appendChild(bar);
+      // The phase is a tint over its months that fades out down the lane, under its milestones and tasks.
+      track.insertBefore(h('span', { class: `tl-phase-tint${p.path === o.selected ? ' is-selected' : ''}`, style: { left: px(x1), width: px(x2 - x1), top: px(r * PHASE_ROW + 26) } }), track.firstChild);
       if (slip && p.path === o.selected) ghost(track, p, x, W, r * PHASE_ROW, 26);
       bars.set(p.path, r * PHASE_ROW);
       placed.set(p.path, bar);
@@ -391,13 +470,22 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
 
     // Milestones: a diamond for an exact day, a dashed bar for "sometime in…", packed into rows so labels never collide.
     const msRows: number[] = [];
+    const nTasks = (m: Milestone) => m.needed.length + m.waiting.length;
+    const isOpen = (m: Milestone) => !!o.allTasks || !!o.openGates?.has(m.path);
+    const taskText = (m: Milestone) => {
+      const n = nTasks(m);
+      if (!n || m.reached) return n && isOpen(m) ? '▾' : n ? `${n} task${n === 1 ? '' : 's'} ▸` : '';
+      if (!isOpen(m)) return `${n} task${n === 1 ? '' : 's'} ▸`;
+      return m.needed.length ? `${m.tasksDone} of ${m.needed.length} done ▾` : '▾';
+    };
     for (const m of ms) {
       const whenText = formatSpan(m.span, true);
+      const tasksText = o.compact ? '' : taskText(m);
       // The next one up and the late ones say how far off they are.
       const rel = m === next || isOverdue(m) ? milestoneRel(m, today) : '';
       const was = wasLabel(m);
       const slip = slipOf(m);
-      const tw = textWidth(m.title, true) + 8 + textWidth(whenText) + (rel ? 6 + textWidth(rel, true) : 0) + (was ? 6 + textWidth(was) : 0);
+      const tw = textWidth(m.title, true) + 8 + textWidth(whenText) + (rel ? 6 + textWidth(rel, true) : 0) + (was ? 6 + textWidth(was) : 0) + (tasksText ? 8 + textWidth(tasksText) : 0);
       const isDay = m.span.kind === 'point' && m.span.exact;
       let x1: number;
       let shapeW: number;
@@ -420,16 +508,18 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       if (r < 0) r = msRows.push(0) - 1;
       msRows[r] = occEnd;
 
-      const label = h('span', { class: 'tl-ms-label' }, h('b', null, m.title), h('span', { class: 'tl-ms-when' }, whenText), rel ? h('span', { class: 'tl-ms-rel' }, rel) : null, was ? h('span', { class: `tl-was${slip!.days > 0 ? ' is-later' : ''}` }, was) : null);
+      const label = h('span', { class: 'tl-ms-label' }, h('b', null, m.title), h('span', { class: 'tl-ms-when' }, whenText), rel ? h('span', { class: 'tl-ms-rel' }, rel) : null, was ? h('span', { class: `tl-was${slip!.days > 0 ? ' is-later' : ''}` }, was) : null,
+        tasksText ? h('span', { class: 'tl-ms-tasks', title: isOpen(m) ? 'Hide its tasks' : 'Show its tasks' }, tasksText) : null);
       const shape = isDay
         ? h('span', { class: 'tl-diamond' })
         : h('span', { class: 'tl-pill', style: { width: px(shapeW) } }, ...segments(fuzzOf(m.span, x, x1, x1 + shapeW)), inside ? label : null);
       const el = h('button', {
         class: `tl-ms ${isDay ? 'is-day' : m.span.kind === 'period' ? 'is-period' : 'is-rough'}${flipped ? ' is-flipped' : ''}${itemClasses(m, o.selected, next)}`,
         type: 'button', dataset: { path: m.path, precision: m.span.start?.precision ?? '' },
-        title: `${m.title} · ${formatSpan(m.span)}${milestoneRel(m, today) ? ` · ${milestoneRel(m, today)}` : ''}${m.tasksTotal ? ` · ${m.tasksDone} of ${m.tasksTotal} tasks done` : ''}${slip ? ` · ${slipWords(slip)} than first planned (${formatWhen(slip.was)})` : ''}`,
+        title: `${m.title} · ${formatSpan(m.span)}${m.reached ? ' · passed' : milestoneRel(m, today) ? ` · ${milestoneRel(m, today)}` : ''}${m.tasksTotal ? ` · ${m.tasksDone} of ${m.tasksTotal} tasks done` : ''}${m.waiting.length ? ` · ${m.waiting.length} waiting for it` : ''}${slip ? ` · ${slipWords(slip)} than first planned (${formatWhen(slip.was)})` : ''}`,
         style: { left: px(occStart), top: px(phaseH + r * MS_ROW) },
       }, shape, inside ? null : label);
+      if (nTasks(m) && !o.compact) el.setAttribute('aria-expanded', String(isOpen(m)));
       wireItem(el, m, o, W, total, track, data);
       if (editable && !isDay && shapeW >= 24) addEdges(el, shape, m, edges, m.span.from < o.win.start, m.span.to > o.win.end);
       track.appendChild(el);
@@ -438,6 +528,81 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       anchors.push({ m, el, x: isDay ? x(m.span.from + 0.5) : Math.min(W, x(m.span.to + 1)), top: phaseH + r * MS_ROW });
     }
 
+    const msH = phaseH + msRows.length * MS_ROW;
+
+    // A line down from each milestone through the lane: what's left of it is needed for it, what's right waits for it.
+    for (const a of anchors) {
+      if (!a.m.span.exact || a.m.span.kind !== 'point') continue;
+      track.insertBefore(h('span', { class: `tl-gate-line${a.m.reached ? ' is-passed' : ''}`, style: { left: px(a.x), top: px(a.top + 20) } }), track.firstChild);
+    }
+
+    // Tasks under their milestone, while it's open (or every one with "All tasks").
+    const taskRows: number[] = [];
+    const sel = o.selected ? data.byPath.get(o.selected) : null;
+    const focus = sel?.type === 'milestone' && lane.milestones.includes(sel) ? sel : null;
+    if (!o.compact) {
+      for (const { t, from, to, guessed } of laneTasks(lane, o)) {
+        if (to < o.win.start || from > o.win.end) continue;
+        // A chip too short for its name grows away from the milestone: a needed task ends on its day, one that waits starts on it.
+        const tw = Math.min(textWidth(t.title) + 34, 200);
+        let x1 = Math.max(0, x(from));
+        let x2 = Math.min(W, x(to + 1));
+        if (x2 - x1 < tw) {
+          if (t.rel === 'before') x1 = Math.max(0, x2 - tw);
+          else x2 = Math.min(W, x1 + tw);
+          if (x2 - x1 < tw) {
+            if (x1 <= 0) x2 = Math.min(W, tw);
+            else x1 = Math.max(0, W - tw);
+          }
+        }
+        let r = taskRows.findIndex((end) => end <= x1 - 4);
+        if (r < 0) r = taskRows.push(0) - 1;
+        taskRows[r] = x2;
+        const m = data.byPath.get(t.milestone);
+        const related = !focus || t.milestone === focus.path;
+        const chip = h('button', {
+          class: `tl-task${t.done ? ' is-done' : ''}${t.waiting ? ' is-waiting' : ''}${t.active ? ' is-active' : ''}${guessed ? ' is-guessed' : ''}${related ? '' : ' is-dim'}${o.selected === t.path ? ' is-selected' : ''}`,
+          type: 'button', dataset: { path: t.path, gate: t.milestone },
+          title: `${t.title} · ${t.rel === 'before' ? `needed for ${m?.title ?? 'its milestone'}` : t.waiting ? `waiting for ${m?.title ?? 'its milestone'}` : `after ${m?.title ?? 'its milestone'}`}${t.span.kind === 'none' ? ' · no dates yet' : ` · ${formatSpan(t.span, true)}`}${t.done ? ' · done' : ''}`,
+          style: { left: px(x1), width: px(Math.max(24, x2 - x1 - 3)), top: px(msH + r * TASK_ROW) },
+        }, t.waiting ? icon('Lock', 11) : t.done ? icon('Check', 11) : t.active ? h('span', { class: 'tl-task-dot' }) : null, h('span', { class: 'tl-task-title' }, t.title));
+        chip.addEventListener('click', (e) => (o.onSelectTask ? o.onSelectTask(t) : o.onOpen(t.path, e.ctrlKey || e.metaKey)));
+        chip.addEventListener('dblclick', (e) => o.onOpen(t.path, e.ctrlKey || e.metaKey));
+        track.appendChild(chip);
+      }
+    }
+    const taskH = msH + taskRows.length * TASK_ROW;
+
+    // Deliverables: a sheet of paper on the day it's due, dashed while it waits for a milestone.
+    const outRows: number[] = [];
+    for (const d of outs) {
+      const due = d.span.kind === 'period' && d.span.end ? d.span.end : d.span.start!;
+      const cx = x(due.precision === 'day' ? due.from + 0.5 : (due.from + due.to + 1) / 2);
+      const whenText = formatSpan({ ...d.span, kind: 'point', start: due, end: null }, true);
+      const rel = deliverableRel(d, today);
+      const tw = textWidth(d.title, true) + 8 + textWidth(whenText) + (rel ? 6 + textWidth(rel, true) : 0);
+      let occStart = cx - 8;
+      let occEnd = cx + 8 + 6 + tw;
+      const flipped = occEnd > W && cx - 14 - tw >= 0;
+      if (flipped) {
+        occStart = cx - 14 - tw;
+        occEnd = cx + 8;
+      }
+      let r = outRows.findIndex((end) => end <= occStart - 4);
+      if (r < 0) r = outRows.push(0) - 1;
+      outRows[r] = occEnd;
+      const gate = d.after ? data.byPath.get(d.after) : null;
+      const el = h('button', {
+        class: `tl-out${flipped ? ' is-flipped' : ''}${itemClasses(d, o.selected)}`, type: 'button', dataset: { path: d.path },
+        title: `${d.title} · deliverable · due ${formatSpan(d.span)} · ${deliverableText(d)}${gate ? ` · ${d.waiting ? 'waiting for' : 'after'} ${gate.title}` : ''}`,
+        style: { left: px(occStart), top: px(taskH + r * OUT_ROW) },
+      }, docGlyph(), h('span', { class: 'tl-ms-label' }, h('b', null, d.title), h('span', { class: 'tl-ms-when' }, whenText), rel ? h('span', { class: 'tl-ms-rel' }, rel) : null));
+      wireItem(el, d, o, W, total, track, data);
+      track.appendChild(el);
+      placed.set(d.path, el);
+    }
+    const outH = taskH + outRows.length * OUT_ROW;
+
     // A phase that ends at a milestone: a thin line from the end of its bar down to the milestone.
     for (const p of phases) {
       const top = bars.get(p.path);
@@ -445,8 +610,8 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       if (!a || top == null) continue;
       track.appendChild(h('span', { class: 'tl-link-line', style: { left: px(a.x), top: px(top + 26), height: px(Math.max(0, a.top + 6 - top - 26)) } }));
     }
-    track.style.height = px(Math.max(phaseH + msRows.length * MS_ROW, phases.length || ms.length ? 0 : 26));
-    if (!phases.length && !ms.length) track.appendChild(h('div', { class: 'tl-track-empty' }, undated.length ? 'Nothing dated in this period yet.' : 'Nothing planned in this period.'));
+    track.style.height = px(Math.max(outH, phases.length || ms.length || outs.length ? 0 : 26));
+    if (!phases.length && !ms.length && !outs.length) track.appendChild(h('div', { class: 'tl-track-empty' }, undated.length ? 'Nothing dated in this period yet.' : 'Nothing planned in this period.'));
 
     if (!o.compact) {
       // Drop a "no date yet" chip on the lane to give it a month; double-click to add a milestone there.
@@ -464,7 +629,7 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
         o.onMove(item, pointSpan(windowOf('month', dayAt(e.clientX - track.getBoundingClientRect().left))));
       });
       track.addEventListener('dblclick', (e) => {
-        if ((e.target as HTMLElement).closest('.tl-ms, .tl-phase')) return;
+        if ((e.target as HTMLElement).closest('.tl-ms, .tl-phase, .tl-task, .tl-out')) return;
         o.onAdd?.(lane, dayAt(e.clientX - track.getBoundingClientRect().left));
       });
     }
@@ -475,7 +640,7 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
         const chip = h('button', {
           class: `tl-chip is-${item.type}${itemClasses(item, o.selected)}`, type: 'button', draggable: !o.compact, dataset: { path: item.path },
           title: item.span.invalid ? `Couldn't read the date "${item.span.invalid}"` : o.compact ? item.title : 'Drag onto the timeline to give it a month',
-        }, item.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : h('span', { class: 'tl-chip-dot' }), item.title, item.span.invalid ? icon('TriangleAlert', 12) : null);
+        }, item.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : item.type === 'deliverable' ? docGlyph('is-small') : h('span', { class: 'tl-chip-dot' }), item.title, item.span.invalid ? icon('TriangleAlert', 12) : null);
         chip.addEventListener('click', (e) => (o.onSelect ? o.onSelect(item) : o.onOpen(item.path, e.ctrlKey || e.metaKey)));
         chip.addEventListener('dblclick', (e) => o.onOpen(item.path, e.ctrlKey || e.metaKey));
         chip.addEventListener('dragstart', (e) => e.dataTransfer?.setData('text/cairn-timeline', item.path));
@@ -483,7 +648,55 @@ export function renderLanes(root: HTMLElement, data: TimelineData, o: LaneOption
       }
       laneEl.appendChild(tray);
     }
-    body.appendChild(laneEl);
+    return laneEl;
+  };
+
+  const lanesOf = (lanes: Lane[]) => lanes.filter((l) => !o.hidden?.has(l.key) && data.lanes.includes(l));
+  const groups = o.groups ? data.timelines.filter((t) => lanesOf(t.lanes).length) : [];
+  if (groups.length > 1) {
+    // The All view: each timeline under its own head, in its colour. A folded one is a single line of its milestones and deliverables.
+    for (const tl of groups) {
+      const lanes = lanesOf(tl.lanes);
+      const folded = !!o.folded?.has(tl.key);
+      const ms = lanes.flatMap((l) => l.milestones);
+      const outsN = lanes.reduce((n, l) => n + l.deliverables.length, 0);
+      const tasksAll = ms.flatMap((m) => [...m.needed, ...m.waiting]);
+      const open = tasksAll.filter((t) => !t.done).length;
+      const group = h('section', { class: `tl-group${folded ? ' is-folded' : ''}`, dataset: { timeline: tl.key } });
+      group.style.setProperty('--tl-hue', tl.color);
+      const head = h('button', { class: 'tl-group-head', type: 'button', 'aria-expanded': String(!folded), title: folded ? 'Open this timeline' : 'Fold this timeline', onclick: () => o.onFold?.(tl.key) },
+        icon('ChevronDown', 14), h('span', { class: 'tl-group-dot' }), h('span', { class: 'tl-group-name' }, tl.name),
+        h('span', { class: 'tl-group-meta' }, [`${lanes.length} project${lanes.length === 1 ? '' : 's'}`, `${ms.length} milestone${ms.length === 1 ? '' : 's'}`, outsN ? `${outsN} deliverable${outsN === 1 ? '' : 's'}` : '', tasksAll.length ? (open ? `${open} open task${open === 1 ? '' : 's'}` : 'all tasks done') : ''].filter(Boolean).join(' · ')));
+      group.appendChild(head);
+      if (folded) {
+        const strip = h('div', { class: 'tl-group-strip' });
+        for (const it of [...ms, ...lanes.flatMap((l) => l.deliverables)]) {
+          if (!inWin(it.span)) continue;
+          const at = it.type === 'milestone' && it.span.kind === 'point' && it.span.exact ? it.span.from + 0.5 : (it.span.from + it.span.to + 1) / 2;
+          const mk = h('button', {
+            class: `tl-marker is-${it.type}${itemClasses(it, o.selected)}`, type: 'button', dataset: { path: it.path },
+            title: `${it.title} · ${it.type === 'milestone' ? 'milestone' : 'deliverable'} · ${formatSpan(it.span, true)}`, 'aria-label': `${it.title}, ${it.type}, ${formatSpan(it.span, true)}`,
+            style: { left: px(x(at)) },
+          }, it.type === 'milestone' ? h('span', { class: 'tl-diamond' }) : docGlyph('is-small'));
+          mk.addEventListener('click', (e) => (o.onSelect ? o.onSelect(it) : o.onOpen(it.path, e.ctrlKey || e.metaKey)));
+          mk.addEventListener('dblclick', (e) => o.onOpen(it.path, e.ctrlKey || e.metaKey));
+          strip.appendChild(mk);
+        }
+        group.appendChild(strip);
+        shown++;
+      } else {
+        for (const lane of lanes) {
+          const el = drawLane(lane);
+          if (el) group.appendChild(el);
+        }
+      }
+      body.appendChild(group);
+    }
+  } else {
+    for (const lane of lanesOf(data.lanes)) {
+      const el = drawLane(lane);
+      if (el) body.appendChild(el);
+    }
   }
   if (!shown) body.appendChild(h('div', { class: 'pane-empty' }, 'No milestones or phases to show here yet.'));
   drawAfterLines(body, data, placed);
@@ -558,13 +771,22 @@ function wireItem(el: HTMLElement, item: TimelineItem, o: LaneOptions, W: number
   let tip: HTMLElement | null = null;
   const when = el.querySelector<HTMLElement>('.tl-ms-when');
   const original = when?.textContent ?? '';
-  el.addEventListener('dblclick', (e) => o.onOpen(item.path, e.ctrlKey || e.metaKey));
+  let onToggle = false;
+  const toggles = (e: Event) => item.type === 'milestone' && !!o.onToggleGate && !!(e.target as HTMLElement | null)?.closest?.('.tl-ms-tasks');
+  el.addEventListener('dblclick', (e) => {
+    if (!toggles(e)) o.onOpen(item.path, e.ctrlKey || e.metaKey);
+  });
   if (o.compact || !o.onMove) {
-    el.addEventListener('click', (e) => (o.onSelect ? o.onSelect(item) : o.onOpen(item.path, e.ctrlKey || e.metaKey)));
+    el.addEventListener('click', (e) => {
+      if (toggles(e) && item.type === 'milestone') return o.onToggleGate!(item);
+      if (o.onSelect) o.onSelect(item);
+      else o.onOpen(item.path, e.ctrlKey || e.metaKey);
+    });
     return;
   }
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    onToggle = toggles(e);
     startX = e.clientX;
     dragging = false;
     moved = 0;
@@ -605,7 +827,8 @@ function wireItem(el: HTMLElement, item: TimelineItem, o: LaneOptions, W: number
       if (when) when.textContent = original;
     }
     if (!dragging) {
-      if (commit && o.selected !== item.path) o.onSelect?.(item);
+      if (commit && onToggle && item.type === 'milestone') o.onToggleGate!(item);
+      else if (commit && o.selected !== item.path) o.onSelect?.(item);
       return;
     }
     dragging = false;
@@ -784,15 +1007,24 @@ function wireEdge(handle: HTMLElement, el: HTMLElement, box: HTMLElement, item: 
 
 // ------------------------------------------------------------------ agenda
 
+export type AgendaKind = 'milestone' | 'phase' | 'deliverable' | 'task';
+
 export interface AgendaOptions {
   win: ViewWindow;
   selected: string | null;
   hidden?: Set<string>;
   showSteps: boolean;
+  /** Which kinds to list; everything when left out. */
+  kinds?: Set<AgendaKind>;
+  /** Name the timeline on each row (the All view). */
+  showTimeline?: boolean;
   onSelect: (item: TimelineItem) => void;
   onOpen: (path: string, newTab: boolean) => void;
   /** Lets "no date yet" rows be dragged onto a month or quarter. */
   onMove?: (item: TimelineItem, span: Span) => void;
+  onSelectTask?: (t: GateTask) => void;
+  /** Tick a task done, or not. */
+  onTask?: (t: GateTask) => void;
 }
 
 /** Short wording for a row that already sits under its quarter and month headings. */
@@ -817,7 +1049,9 @@ interface Entry {
   span: Span;
   item: TimelineItem;
   step?: Step;
-  lane: string;
+  /** A task, listed by its own dates or, without any, by its milestone's. */
+  task?: GateTask;
+  lane: Lane;
 }
 
 /** The same plan as a list you read top to bottom: quarter by quarter, month by month. */
@@ -829,48 +1063,94 @@ export function renderAgenda(root: HTMLElement, data: TimelineData, o: AgendaOpt
   const inWin = (s: Span) => s.to >= o.win.start && s.from <= o.win.end;
   const today = todayNum();
   const nexts = new Set<Milestone>();
+  const want = (k: AgendaKind) => !o.kinds || o.kinds.has(k);
+  const hue = new Map(data.timelines.map((t) => [t.key, t]));
+  const place = (e: Entry) => {
+    if (e.span.kind === 'none') undated.push(e);
+    else if (inWin(e.span)) entries.push(e);
+  };
   for (const lane of data.lanes) {
     if (o.hidden?.has(lane.key)) continue;
     const n = nextUp(lane.milestones, today);
     if (n) nexts.add(n);
     for (const m of lane.milestones) {
-      if (m.span.kind === 'none') undated.push({ day: 0, span: m.span, item: m, lane: lane.name });
-      else if (inWin(m.span)) entries.push({ day: m.span.from, span: m.span, item: m, lane: lane.name });
+      if (want('milestone')) place({ day: m.span.from, span: m.span, item: m, lane });
+      if (!want('task')) continue;
+      // Tasks show in the Agenda whether their milestone is open on the timeline or not: they still need doing.
+      for (const t of [...m.needed, ...m.waiting]) {
+        if (t.span.kind !== 'none') place({ day: t.span.from, span: t.span, item: m, task: t, lane });
+        else place({ day: m.span.kind === 'none' ? 0 : m.span.from, span: m.span, item: m, task: t, lane });
+      }
     }
+    if (want('deliverable')) for (const d of lane.deliverables) place({ day: d.span.from, span: d.span, item: d, lane });
     for (const p of lane.phases) {
-      if (p.span.kind === 'none') undated.push({ day: 0, span: p.span, item: p, lane: lane.name });
-      else if (inWin(p.span)) entries.push({ day: p.span.from, span: p.span, item: p, lane: lane.name });
-      if (!o.showSteps) continue;
+      if (want('phase')) place({ day: p.span.from, span: p.span, item: p, lane });
+      if (!o.showSteps || !want('phase')) continue;
       for (const s of p.steps) {
         if (s.milestonePath || s.span.kind === 'none' || !inWin(s.span)) continue;
-        entries.push({ day: s.span.from, span: s.span, item: p, step: s, lane: lane.name });
+        entries.push({ day: s.span.from, span: s.span, item: p, step: s, lane });
       }
     }
   }
   const rank = (s: Span) => (s.kind === 'period' ? 3 : { year: 0, half: 1, quarter: 2, month: 3, week: 4, day: 4 }[s.start!.precision]);
-  entries.sort((a, b) => a.day - b.day || rank(a.span) - rank(b.span) || a.item.title.localeCompare(b.item.title));
+  // A task without dates of its own sits right under its milestone.
+  const sub = (e: Entry) => (e.task && e.task.span.kind === 'none' ? 1 : 0);
+  entries.sort((a, b) => a.day - b.day || rank(a.span) - rank(b.span) || (a.task ? a.item.title : '').localeCompare(b.task ? b.item.title : '') || sub(a) - sub(b) || (a.task?.title ?? a.item.title).localeCompare(b.task?.title ?? b.item.title));
 
   let todayShown = today < o.win.start || today > o.win.end;
   const coarse = (s: Span) => s.kind === 'point' && ['year', 'half', 'quarter'].includes(s.start!.precision);
   // Rows without a month yet can be dragged onto one.
-  const draggable = (e: Entry) => !!o.onMove && !e.step && (e.span.kind === 'none' || coarse(e.span));
+  const draggable = (e: Entry) => !!o.onMove && !e.step && !e.task && (e.span.kind === 'none' || coarse(e.span));
+  const laneCell = (lane: Lane) => {
+    const tl = hue.get(lane.timeline);
+    return h('span', { class: 'tl-agenda-lane', title: tl ? `${lane.name} · ${tl.name}` : lane.name }, h('span', { class: 'tl-tl-dot' }), o.showTimeline && tl ? `${tl.name} · ${lane.name}` : lane.name);
+  };
+  const tint = (el: HTMLElement, lane: Lane) => {
+    const tl = hue.get(lane.timeline);
+    if (tl) el.style.setProperty('--tl-hue', tl.color);
+    return el;
+  };
+  const taskRow = (e: Entry, t: GateTask): HTMLElement => {
+    const check = h('button', {
+      class: `tl-agenda-check${t.done ? ' is-done' : ''}`, type: 'button', 'aria-pressed': String(t.done),
+      'aria-label': `${t.title}: ${t.done ? 'done. Mark not done' : 'mark done'}`, title: t.done ? 'Done. Click to undo' : t.waiting ? 'Mark done (it waits for its milestone)' : 'Mark done',
+      onclick: (ev: MouseEvent) => {
+        ev.stopPropagation();
+        o.onTask?.(t);
+      },
+    }, t.done ? icon('Check', 11) : null);
+    const when = t.span.kind === 'none' ? 'No date of its own' : agendaWhen(t.span);
+    const el = h('button', { class: `tl-agenda-row is-task${t.done ? ' is-done' : ''}${t.waiting ? ' is-waiting' : ''}${o.selected === t.path ? ' is-selected' : ''}`, type: 'button', dataset: { path: t.path } },
+      h('span', { class: 'tl-agenda-glyph' }, o.onTask ? check : h('span', { class: `tl-box${t.done ? ' is-done' : ''}` })),
+      h('span', { class: 'tl-agenda-title' }, t.title, h('span', { class: 'tl-agenda-sub' }, t.waiting ? icon('Lock', 11) : null, taskRelText(t, data))),
+      h('span', { class: 'tl-agenda-when' }, when),
+      h('span', { class: 'tl-agenda-progress' }, t.done ? 'Done' : t.active ? 'In progress' : ''),
+      laneCell(e.lane));
+    el.addEventListener('click', (ev) => (o.onSelectTask ? o.onSelectTask(t) : o.onOpen(t.path, ev.ctrlKey || ev.metaKey)));
+    el.addEventListener('dblclick', (ev) => o.onOpen(t.path, ev.ctrlKey || ev.metaKey));
+    return tint(el, e.lane);
+  };
   const row = (e: Entry): HTMLElement => {
+    if (e.task) return taskRow(e, e.task);
     const it = e.item;
     const rough = !e.span.exact;
     const done = e.step ? e.step.checked === true : it.type === 'milestone' && it.reached;
-    const glyph = e.step ? h('span', { class: `tl-step is-inline${done ? ' is-done' : ''}` }) : it.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : h('span', { class: `tl-glyph${rough ? ' is-rough' : ''}${done ? ' is-reached' : ''}` });
-    const progress = e.step ? '' : it.type === 'milestone' ? (it.tasksTotal ? `${it.tasksDone}/${it.tasksTotal} tasks` : '') : it.steps.length ? `${it.stepsDone}/${it.steps.length} steps` : '';
+    const glyph = e.step ? h('span', { class: `tl-step is-inline${done ? ' is-done' : ''}` }) : it.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : it.type === 'deliverable' ? docGlyph(it.waiting ? 'is-waiting' : '') : h('span', { class: `tl-glyph${rough ? ' is-rough' : ''}${done ? ' is-reached' : ''}` });
+    const progress = e.step ? '' : it.type === 'milestone' ? (it.tasksTotal ? `${it.tasksDone}/${it.tasksTotal} tasks` : '') : it.type === 'deliverable' ? DELIVERABLE_LABEL[it.status] : it.steps.length ? `${it.stepsDone}/${it.steps.length} steps` : '';
     const next = it.type === 'milestone' && nexts.has(it) ? it : null;
-    // The next one up and anything late say how far off they are; so do phases under way.
+    // The next one up and anything late say how far off they are; so do phases under way and deliverables still to hand in.
     const st = it.type === 'phase' ? phaseState(it, today) : null;
-    const rel = e.step ? '' : it.type === 'milestone' ? (next || isOverdue(it) ? milestoneRel(it, today) : '') : st === 'current' || st === 'late' ? phaseRel(it, today) : '';
+    const rel = e.step ? '' : it.type === 'milestone' ? (next || isOverdue(it) ? milestoneRel(it, today) : '') : it.type === 'deliverable' ? deliverableRel(it, today) : st === 'current' || st === 'late' ? phaseRel(it, today) : '';
     const waits = it.type === 'phase' && !it.afterCycle ? it.after.map((a) => data.byPath.get(a)?.title).filter(Boolean) : [];
+    const gate = it.type === 'deliverable' && it.after ? data.byPath.get(it.after) : null;
+    const subText = e.step ? it.title : it.type === 'phase' ? (waits.length ? `Phase · after ${waits.join(', ')}` : 'Phase') : it.type === 'deliverable' ? ['Deliverable', it.kind, it.forWhom ? `for ${it.forWhom}` : '', gate ? `${it.waiting ? 'waiting for' : 'after'} ${gate.title}` : ''].filter(Boolean).join(' · ') : it.reached ? 'Milestone · passed' : null;
     const el = h('button', { class: `tl-agenda-row${e.step ? ' is-step' : ''}${e.step ? '' : itemClasses(it, o.selected, next)}`, type: 'button', dataset: { path: it.path } },
       h('span', { class: 'tl-agenda-glyph' }, glyph),
-      h('span', { class: 'tl-agenda-title' }, e.step ? e.step.text : it.title, e.step ? h('span', { class: 'tl-agenda-sub' }, it.title) : it.type === 'phase' ? h('span', { class: 'tl-agenda-sub' }, waits.length ? `Phase · after ${waits.join(', ')}` : 'Phase') : null),
+      h('span', { class: 'tl-agenda-title' }, e.step ? e.step.text : it.title, subText ? h('span', { class: 'tl-agenda-sub' }, it.type === 'deliverable' && it.waiting ? icon('Lock', 11) : null, subText) : null),
       h('span', { class: 'tl-agenda-when' }, agendaWhen(e.span), rel ? h('span', { class: 'tl-agenda-rel' }, `${next ? 'Next up · ' : ''}${rel}`) : null, !e.step && wasLabel(it) ? h('span', { class: `tl-was${slipOf(it)!.days > 0 ? ' is-later' : ''}` }, wasLabel(it)) : null),
       h('span', { class: 'tl-agenda-progress' }, progress),
-      h('span', { class: 'tl-agenda-lane' }, e.lane));
+      laneCell(e.lane));
+    tint(el, e.lane);
     el.addEventListener('click', () => o.onSelect(it));
     el.addEventListener('dblclick', (ev) => o.onOpen(it.path, ev.ctrlKey || ev.metaKey));
     if (draggable(e)) {
@@ -951,5 +1231,5 @@ export function renderAgenda(root: HTMLElement, data: TimelineData, o: AgendaOpt
     if (o.onMove) root.appendChild(h('div', { class: 'tl-agenda-hint' }, 'Drag one onto a month or quarter above to plan it.'));
     for (const e of undated) root.appendChild(row(e));
   }
-  if (!entries.length && !undated.length) root.appendChild(h('div', { class: 'pane-empty' }, 'Nothing planned in this period yet.'));
+  if (!entries.length && !undated.length) root.appendChild(h('div', { class: 'pane-empty' }, o.kinds && o.kinds.size < 4 ? 'Nothing of these kinds in this period.' : 'Nothing planned in this period yet.'));
 }

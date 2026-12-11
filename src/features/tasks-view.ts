@@ -3,14 +3,15 @@ import { app } from '../app';
 import { debounce } from '../core/events';
 import { h, icon, clear, isMod } from '../ui/dom';
 import { showMenu, MenuEntry } from '../ui/menu';
-import { Modal, notice } from '../ui/modal';
+import { confirm, Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { dayjs, friendlyDate, hasTime, parseTaskDate, today, ISO_DATE } from './dates';
 import { isOverdue, NewTask, parseQuickAdd, projectLink, projectName, Task, TaskService } from './tasks';
+import { taskTimeline, waitingOn } from './timeline-data';
 
 type Mode = 'list' | 'kanban' | 'agenda';
 type StatusFilter = 'all' | 'open' | 'completed';
-type GroupBy = 'none' | 'status' | 'priority' | 'due' | 'project' | 'context';
+type GroupBy = 'none' | 'status' | 'priority' | 'due' | 'project' | 'context' | 'timeline';
 type SortBy = 'due' | 'priority' | 'title' | 'created';
 
 let svc: TaskService;
@@ -34,13 +35,38 @@ function dateChip(kind: 'due' | 'scheduled', value: string, t: Task): HTMLElemen
   return h('span', { class: cls.join(' '), title: `${kind === 'due' ? 'Due' : 'Scheduled'} ${value}` }, icon(kind === 'due' ? 'Flag' : 'Calendar', 12), friendlyDate(value));
 }
 
+/** Change a task's status. Starting one that waits for a milestone that isn't passed yet asks first: the block is soft. */
+async function changeStatus(t: Task, value: string): Promise<void> {
+  if (t.status === value) return;
+  const s = svc.status(value);
+  if (!s.isCompleted && value !== svc.openStatus() && value !== 'none' && !svc.isCompleted(t)) {
+    const gates = waitingOn(t.path);
+    if (gates.length) {
+      const ok = await confirm('Start it anyway?', `${t.title} waits for ${gates.map((g) => g.title).join(' and ')}, which isn't passed yet.`, 'Start anyway', false);
+      if (!ok) return;
+    }
+  }
+  await svc.setStatus(t, value);
+}
+
+/** "Waiting for Beta live": the task waits for a milestone that isn't passed yet. */
+function waitChip(t: Task): HTMLElement | null {
+  if (svc.isCompleted(t)) return null;
+  const gates = waitingOn(t.path);
+  if (!gates.length) return null;
+  const names = gates.map((g) => g.title).join(', ');
+  return h('span', { class: 'task-chip task-waiting', title: `Waits for ${names}, which isn't passed yet. You can still start it: Cairn asks first.` }, icon('Lock', 12), `Waiting for ${names}`);
+}
+
 function statusChip(t: Task, clickable = true): HTMLElement {
   const s = svc.status(t.status);
   const el = h('span', { class: 'task-status-chip', style: `--status-color: ${s.color}`, title: clickable ? 'Click to change status' : s.label }, h('span', { class: 'task-status-dot' }), s.label);
   if (clickable) {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      void svc.cycleStatus(t);
+      const list = svc.config.statuses;
+      const next = list[(list.findIndex((s) => s.value === t.status) + 1) % list.length];
+      void changeStatus(t, next.value);
     });
   }
   return el;
@@ -60,6 +86,8 @@ function formatEstimate(min: number): string {
 function metaRow(t: Task): HTMLElement {
   const row = h('div', { class: 'task-meta' });
   row.appendChild(statusChip(t));
+  const wait = waitChip(t);
+  if (wait) row.appendChild(wait);
   if (t.due) row.appendChild(dateChip('due', t.due, t));
   if (t.scheduled) row.appendChild(dateChip('scheduled', t.scheduled, t));
   if (t.recurrence) row.appendChild(h('span', { class: 'task-chip', title: t.recurrence }, icon('RefreshCw', 12), recurrenceLabel(t.recurrence)));
@@ -95,7 +123,7 @@ function taskMenu(t: Task): MenuEntry[] {
     { title: 'Open in new tab', icon: 'Plus', onClick: () => void app.workspace.openFile(t.path, { newTab: true }) },
     { title: 'Edit task…', icon: 'Pencil', onClick: () => editTask(t) },
     'separator',
-    { title: 'Status', icon: 'CircleDot', submenu: svc.config.statuses.map((s) => ({ title: s.label, checked: t.status === s.value, onClick: () => void svc.setStatus(t, s.value) })) },
+    { title: 'Status', icon: 'CircleDot', submenu: svc.config.statuses.map((s) => ({ title: s.label, checked: t.status === s.value, onClick: () => void changeStatus(t, s.value) })) },
     { title: 'Priority', icon: 'Flag', submenu: svc.config.priorities.map((p) => ({ title: p.label, checked: t.priority === p.value, onClick: () => void svc.update(t.path, { priority: p.value }) })) },
     { title: 'Set due date…', icon: 'Calendar', onClick: () => pickDate('Due date', t.due, (v) => void svc.update(t.path, { due: v })) },
     { title: 'Set scheduled date…', icon: 'CalendarDays', onClick: () => pickDate('Scheduled date', t.scheduled, (v) => void svc.update(t.path, { scheduled: v })) },
@@ -418,7 +446,7 @@ export class TasksView extends View {
       return s;
     };
     this.statusSel = sel<StatusFilter>([['open', 'Open'], ['completed', 'Completed'], ['all', 'All tasks']], () => this.statusFilter, (v) => (this.statusFilter = v), 'Show');
-    const GROUPS: [GroupBy, string][] = [['none', 'None'], ['status', 'Status'], ['priority', 'Priority'], ['due', 'Due date'], ['project', 'Project'], ['context', 'Context']];
+    const GROUPS: [GroupBy, string][] = [['none', 'None'], ['status', 'Status'], ['priority', 'Priority'], ['due', 'Due date'], ['project', 'Project'], ['context', 'Context'], ['timeline', 'Timeline']];
     const SORTS: [SortBy, string][] = [['due', 'Due date'], ['priority', 'Priority'], ['title', 'Title'], ['created', 'Newest']];
     this.groupBtn = h('button', { class: 'tasks-menu-btn', title: 'Group by' });
     this.groupBtn.addEventListener('click', (e) => showMenu(e, GROUPS.map(([v, l]) => ({ title: l, checked: this.groupBy === v, onClick: () => { this.groupBy = v; this.syncToolbar(); this.render(); this.leaf.pane.workspace.emit('layout-change'); } }))));
@@ -543,6 +571,11 @@ export class TasksView extends View {
       }
       case 'project':
         return t.projects.length ? t.projects.map((p, i) => ({ key: projectName(p).toLowerCase(), label: projectName(p), order: i })) : [{ key: '~none', label: 'No project', order: 1e9 }];
+      case 'timeline': {
+        // The timeline of the milestone the task hangs on (before:, after:, or a milestone as its project).
+        const tl = taskTimeline(t.path);
+        return tl ? [{ key: tl.key || '~top', label: tl.name, order: 0 }] : [{ key: '~none', label: 'Not on a timeline', order: 1e9 }];
+      }
       case 'context':
         return t.contexts.length ? t.contexts.map((c) => ({ key: c.toLowerCase(), label: `@${c}`, order: 0 })) : [{ key: '~none', label: 'No context', order: 1e9 }];
       default:
@@ -601,7 +634,7 @@ export class TasksView extends View {
         if (!path) return;
         e.preventDefault();
         const t = svc.get(path);
-        if (t && t.status !== s.value) void svc.setStatus(t, s.value);
+        if (t && t.status !== s.value) void changeStatus(t, s.value);
       });
       board.appendChild(col);
     }
@@ -613,6 +646,8 @@ export class TasksView extends View {
     const meta = h('div', { class: 'task-meta' });
     if (t.due) meta.appendChild(dateChip('due', t.due, t));
     if (t.scheduled && !t.due) meta.appendChild(dateChip('scheduled', t.scheduled, t));
+    const wait = waitChip(t);
+    if (wait) meta.appendChild(wait);
     for (const c of t.contexts) meta.appendChild(h('span', { class: 'task-context' }, `@${c}`));
     for (const p of t.projects) meta.appendChild(h('span', { class: 'task-project' }, icon('FolderKanban', 12), projectName(p)));
     const card = h('div', { class: `kanban-card${done ? ' is-done' : ''}`, draggable: true, title: t.path },

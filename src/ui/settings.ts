@@ -245,9 +245,11 @@ export class SettingsModal extends Modal {
   private timeline(el: HTMLElement): void {
     const s = app.settings.timeline;
     el.append(h('p', { class: 'setting-desc' }, 'The timeline is built from your notes. Dates can be rough or exact: 2027, 2027-Q2, 2027-06, 2027-W24, 2027-06-17, or a period like 2027-06..2027-06-30.'));
-    this.row(el, 'Milestone tag', 'Notes with this tag (or "type" set to it) are milestones.', this.text(() => s.milestoneTag, (v) => (s.milestoneTag = v.replace(/^#/, '') || 'milestone'), 'milestone'));
+    el.append(h('p', { class: 'setting-desc' }, 'Each top-level folder is its own timeline, with its own colour (right-click its tab on the timeline to change it). A note kept elsewhere can join one with a timeline: property.'));
+    this.row(el, 'Milestone tag', 'Notes with this tag (or "type" set to it) are milestones: gates you mark as passed.', this.text(() => s.milestoneTag, (v) => (s.milestoneTag = v.replace(/^#/, '') || 'milestone'), 'milestone'));
     this.row(el, 'Phase tag', 'Notes with this tag are phases. The bullets in a phase note are its steps.', this.text(() => s.phaseTag, (v) => (s.phaseTag = v.replace(/^#/, '') || 'phase'), 'phase'));
-    this.row(el, 'Folder for new milestones and phases', '', this.text(() => s.folder, (v) => (s.folder = v), 'Milestones'));
+    this.row(el, 'Deliverable tag', 'Notes with this tag are deliverables: something you hand over on a date.', this.text(() => s.deliverableTag ?? 'deliverable', (v) => (s.deliverableTag = v.replace(/^#/, '') || 'deliverable'), 'deliverable'));
+    this.row(el, 'Folder for new items outside a timeline', 'New items go in the folder of their timeline. This one is used when there is none yet.', this.text(() => s.folder, (v) => (s.folder = v), 'Milestones'));
   }
 
   private tasks(el: HTMLElement): void {

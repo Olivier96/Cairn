@@ -3,12 +3,12 @@ import { debounce } from '../core/events';
 import { registerCodeBlock } from '../core/extensions';
 import { h, icon, clear } from '../ui/dom';
 import { Menu, showMenu, MenuEntry } from '../ui/menu';
-import { Modal, notice } from '../ui/modal';
+import { confirm, Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { QuickAddModal } from './tasks-view';
-import { addStep, collectTimeline, createItem, keepAfter, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, PROJECT_STATUS_LABEL, ProjectStatus, pushPhase, recordBaselines, setAfter, setBaseline, setProjectDates, setProjectStatus, setReached, settleAfter, slipOf, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor } from './timeline-data';
+import { addDoneWhen, addStep, collectTimeline, createItem, Deliverable, DELIVERABLE_LABEL, DELIVERABLE_STEPS, DeliverableStatus, gateTask, GateTask, keepAfter, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, PROJECT_STATUS_LABEL, ProjectStatus, pushPhase, recordBaselines, setAfter, setBaseline, setDeliverableAfter, setDeliverableStatus, setProjectDates, setProjectStatus, setReached, setTaskGate, settleAfter, setTimelineColor, slipOf, Timeline, TIMELINE_PALETTE, timelineByKey, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor } from './timeline-data';
 import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, formatWhen, parseSpanText, parseWhen, parts, periodSpan, pointSpan, shiftSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
-import { isOverdue, makeWindow, milestoneRel, nextUp, PHASE_STATE_LABEL, phaseRel, phaseState, planSharpness, projectHealth, projectRange, rangeText, renderAgenda, renderLanes, slipWords, stage, statusPill, ViewWindow } from './timeline-render';
+import { AgendaKind, deliverableRel, docGlyph, isOverdue, itemRel, makeWindow, milestoneRel, nextUp, PHASE_STATE_LABEL, phaseRel, phaseState, planSharpness, projectHealth, projectRange, rangeText, renderAgenda, renderLanes, slipWords, stage, statusPill, taskRelText, ViewWindow } from './timeline-render';
 import { renderFeed } from './timeline-feed';
 import { TimelineExportModal } from './timeline-export';
 import { timelineHistory } from './timeline-undo';
@@ -16,9 +16,21 @@ import { tasks } from './tasks';
 import './timeline.css';
 
 type Mode = 'lanes' | 'agenda' | 'feed';
+type NewKind = 'milestone' | 'phase' | 'deliverable';
+interface NewInit { type: NewKind; project: string; phasePath: string; when: string; timeline: string | null; afterPath: string }
+const KINDS: [AgendaKind, string][] = [['milestone', 'Milestones'], ['phase', 'Phases'], ['deliverable', 'Deliverables'], ['task', 'Tasks']];
+const KIND_NAME: Record<NewKind, string> = { milestone: 'milestone', phase: 'phase', deliverable: 'deliverable' };
+
 /** The task numbers the timeline shows, to tell whether a change in the tasks needs a redraw. */
 function taskSignature(d: TimelineData): string {
-  return d.milestones.map((m) => `${m.path}:${m.tasksDone}/${m.tasksTotal}:${m.openTasks.map((t) => `${t.path}@${t.due ?? ''}:${t.title}`).join(',')}`).join('|');
+  return d.tasks.map((t) => `${t.path}>${t.milestone}:${t.rel}:${t.status}:${t.done ? 1 : 0}:${t.due ?? ''}:${t.scheduled ?? ''}:${t.title}`).join('|');
+}
+
+/** Only what belongs to one timeline. Everything else is still there to look things up by path. */
+export function scopeTo(data: TimelineData, tl: Timeline | null): TimelineData {
+  if (!tl) return data;
+  const lanes = data.lanes.filter((l) => l.timeline === tl.key);
+  return { ...data, lanes, milestones: lanes.flatMap((l) => l.milestones), phases: lanes.flatMap((l) => l.phases), deliverables: lanes.flatMap((l) => l.deliverables), tasks: data.tasks.filter((t) => t.timeline === tl.key) };
 }
 
 /** How far Shift+arrow moves something, in steps of its own exactness: a week of days, a quarter of months… */
@@ -115,8 +127,18 @@ export class TimelineView extends View {
   hidden = new Set<string>();
   selected: string | null = null;
   showSteps = true;
-  /** The project the Feed shows (its lane key). */
+  /** The project the Feed shows (its lane key), or every one in the timeline. */
   feedLane: string | null = null;
+  /** The timeline looked at (its key), or every one. */
+  timeline: string | null = null;
+  /** Timelines folded to one line in the All view. */
+  folded = new Set<string>();
+  /** Milestones whose tasks show under them in Lanes. */
+  openGates = new Set<string>();
+  /** Every milestone's tasks show. */
+  allTasks = false;
+  /** What the Agenda lists. */
+  kinds = new Set<AgendaKind>(['milestone', 'phase', 'deliverable', 'task']);
   /** A milestone just marked reached in the Feed, for a little pop. */
   private celebrate: string | null = null;
   /** The selection last changed from the keyboard, so the selected item gets focus again once redrawn. */
@@ -127,6 +149,7 @@ export class TimelineView extends View {
   private panelFor: string | null | undefined;
   data: TimelineData;
   private toolbar: HTMLElement;
+  private tabs: HTMLElement;
   private main: HTMLElement;
   private content: HTMLElement;
   private panel: HTMLElement;
@@ -146,10 +169,11 @@ export class TimelineView extends View {
     this.data = collectTimeline();
     this.year = defaultYear(this.data);
     this.toolbar = h('div', { class: 'tl-toolbar' });
+    this.tabs = h('div', { class: 'tl-tabs' });
     this.content = h('div', { class: 'tl-content' });
     this.main = h('div', { class: 'tl-main' }, this.content);
     this.panel = h('aside', { class: 'tl-panel', 'aria-label': 'Details' });
-    this.el.append(this.toolbar, h('div', { class: 'tl-split' }, this.main, this.panel));
+    this.el.append(this.toolbar, this.tabs, h('div', { class: 'tl-split' }, this.main, this.panel));
     this.unsubs.push(
       app.vault.on('changed', () => this.refresh()),
       app.on('settings-changed', () => this.refresh()),
@@ -182,13 +206,17 @@ export class TimelineView extends View {
   }
 
   getState(): ViewState {
-    return { type: 'timeline', state: { mode: this.mode, year: this.year, month: this.month, months: this.months, hidden: [...this.hidden], showSteps: this.showSteps, feedLane: this.feedLane } };
+    return { type: 'timeline', state: { mode: this.mode, year: this.year, month: this.month, months: this.months, hidden: [...this.hidden], showSteps: this.showSteps, feedLane: this.feedLane, timeline: this.timeline, folded: [...this.folded], allTasks: this.allTasks, kinds: [...this.kinds] } };
   }
 
   async setState(state: ViewState): Promise<void> {
     const s = state.state ?? {};
     if (s.mode === 'lanes' || s.mode === 'agenda' || s.mode === 'feed') this.mode = s.mode;
-    if (typeof s.feedLane === 'string') this.feedLane = s.feedLane;
+    if (typeof s.feedLane === 'string' || s.feedLane === null) this.feedLane = s.feedLane;
+    if (typeof s.timeline === 'string' || s.timeline === null) this.timeline = s.timeline;
+    if (Array.isArray(s.folded)) this.folded = new Set(s.folded);
+    if (typeof s.allTasks === 'boolean') this.allTasks = s.allTasks;
+    if (Array.isArray(s.kinds)) this.kinds = new Set(s.kinds.filter((k: string) => KINDS.some(([v]) => v === k)));
     if (Number.isInteger(s.year)) this.year = s.year;
     if (Number.isInteger(s.month)) this.month = s.month;
     if ([3, 6, 12].includes(s.months)) this.months = s.months;
@@ -240,7 +268,41 @@ export class TimelineView extends View {
 
   select(path: string | null): void {
     this.selected = path;
+    // Picking a milestone opens its tasks; picking something in a folded timeline unfolds it.
+    const item = path ? this.data.byPath.get(path) : null;
+    const task = path && !item ? gateTask(this.data, path) : null;
+    if (item?.type === 'milestone' && (item.needed.length || item.waiting.length)) this.openGates.add(item.path);
+    if (task) this.openGates.add(task.milestone);
+    const tl = item?.timeline ?? task?.timeline;
+    if (tl != null) this.folded.delete(tl);
     this.render();
+  }
+
+  /** "3 tasks ▸" on a milestone: show or hide the tasks under it. */
+  toggleGate(m: Milestone): void {
+    if (this.allTasks) return this.select(m.path);
+    if (this.openGates.has(m.path)) this.openGates.delete(m.path);
+    else this.openGates.add(m.path);
+    this.selected = m.path;
+    this.render();
+  }
+
+  /** The timeline looked at, or null for all of them. */
+  get currentTimeline(): Timeline | null {
+    return this.timeline != null ? timelineByKey(this.data, this.timeline) : null;
+  }
+
+  /** What the views show: the timeline looked at, or everything. */
+  get scoped(): TimelineData {
+    return scopeTo(this.data, this.currentTimeline);
+  }
+
+  setTimeline(key: string | null): void {
+    this.timeline = key;
+    const sel = this.selected ? this.data.byPath.get(this.selected) ?? gateTask(this.data, this.selected) : null;
+    if (key != null && sel && sel.timeline !== key) this.selected = null;
+    if (this.feedLane != null && !this.scoped.lanes.some((l) => l.key === this.feedLane)) this.feedLane = null;
+    this.changed();
   }
 
   /** Show a project in the panel (and in the Feed, when that's open). */
@@ -250,25 +312,32 @@ export class TimelineView extends View {
     this.render();
   }
 
-  /** The project the Feed shows: the one picked, else the one of what's selected, else one with something coming up. */
+  /** The project the Feed shows: the one picked, or (with null) every project in the timeline. */
   feedLaneOf(): Lane | null {
-    const lanes = this.data.lanes;
-    const picked = this.feedLane != null ? lanes.find((l) => l.key === this.feedLane) : null;
-    if (picked) return picked;
-    const sel = this.selected?.startsWith('lane:')
-      ? lanes.find((l) => `lane:${l.key}` === this.selected)
-      : lanes.find((l) => [...l.milestones, ...l.phases].some((i) => i.path === this.selected));
-    return sel ?? lanes.find((l) => l.key && nextUp(l.milestones)) ?? lanes.find((l) => l.key) ?? lanes[0] ?? null;
+    const lanes = this.scoped.lanes;
+    return this.feedLane != null ? lanes.find((l) => l.key === this.feedLane) ?? null : null;
+  }
+
+  /** The project of what's selected, if any. */
+  private selectedLane(): Lane | null {
+    const lanes = this.scoped.lanes;
+    if (this.selected?.startsWith('lane:')) return lanes.find((l) => `lane:${l.key}` === this.selected) ?? null;
+    const task = this.selected ? gateTask(this.data, this.selected) : null;
+    const path = task ? task.milestone : this.selected;
+    return lanes.find((l) => [...l.milestones, ...l.phases, ...l.deliverables].some((i) => i.path === path)) ?? null;
   }
 
   /** Select something and bring it into view. */
   reveal(path: string): void {
     const item = this.data.byPath.get(path);
-    this.selected = path;
+    if (item && this.timeline != null && item.timeline !== this.timeline) this.timeline = item.timeline;
     if (item && item.span.kind !== 'none' && (item.span.to < this.win.start || item.span.from > this.win.end)) {
       const d = parts(Math.max(item.span.from, Math.min(item.span.to, todayNum())));
-      this.setWindow(d.y, Math.floor(d.m / this.months) * this.months);
-    } else this.render();
+      this.year = d.y;
+      this.month = Math.floor(d.m / this.months) * this.months;
+      app.workspace.emit('layout-change');
+    }
+    this.select(path);
   }
 
   /**
@@ -318,12 +387,14 @@ export class TimelineView extends View {
     }
     const w = this.win;
     const out: string[] = [];
-    for (const lane of this.data.lanes) {
-      if (this.hidden.has(lane.key)) continue;
+    const grouped = this.timeline == null && this.data.timelines.length > 1;
+    const rank = { phase: 0, milestone: 1, deliverable: 2 };
+    for (const lane of this.scoped.lanes) {
+      if (this.hidden.has(lane.key) || (grouped && this.folded.has(lane.timeline))) continue;
       if (lane.key) out.push(`lane:${lane.key}`);
-      const items: TimelineItem[] = [...lane.phases, ...lane.milestones];
+      const items: TimelineItem[] = [...lane.phases, ...lane.milestones, ...lane.deliverables];
       const shown = items.filter((i) => i.span.kind !== 'none' && i.span.to >= w.start && i.span.from <= w.end);
-      shown.sort((a, b) => a.span.from - b.span.from || (a.type === b.type ? 0 : a.type === 'phase' ? -1 : 1));
+      shown.sort((a, b) => a.span.from - b.span.from || rank[a.type] - rank[b.type]);
       out.push(...shown.map((i) => i.path), ...items.filter((i) => i.span.kind === 'none').map((i) => i.path));
     }
     return out;
@@ -362,7 +433,7 @@ export class TimelineView extends View {
         if (onButton || !sel) return;
         const lane = sel.startsWith('lane:') ? this.data.lanes.find((l) => `lane:${l.key}` === sel) : null;
         if (lane?.path) openNote(lane.path);
-        else if (item) openNote(item.path);
+        else if (item || gateTask(this.data, sel)) openNote(sel);
         else return;
         break;
       }
@@ -435,7 +506,7 @@ export class TimelineView extends View {
     const k = CSS.escape(this.selected);
     const el = this.selected.startsWith('lane:')
       ? this.content.querySelector<HTMLElement>(`.tl-lane[data-lane="${CSS.escape(this.selected.slice(5))}"] .tl-lane-name, .tl-feed-name`)
-      : this.content.querySelector<HTMLElement>(`.tl-phase[data-path="${k}"], .tl-ms[data-path="${k}"], .tl-chip[data-path="${k}"], .tl-agenda-row:not(.is-step)[data-path="${k}"], .tl-feed-item[data-path="${k}"] .tl-feed-title`);
+      : this.content.querySelector<HTMLElement>(`.tl-phase[data-path="${k}"], .tl-ms[data-path="${k}"], .tl-out[data-path="${k}"], .tl-task[data-path="${k}"], .tl-marker[data-path="${k}"], .tl-chip[data-path="${k}"], .tl-agenda-row:not(.is-step)[data-path="${k}"], .tl-feed-item[data-path="${k}"] .tl-feed-title, .tl-feed-task[data-path="${k}"] .tl-feed-task-title`);
     if (!el) return;
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -445,13 +516,14 @@ export class TimelineView extends View {
   exportDialog(format?: 'pdf' | 'png'): void {
     let win = this.win;
     let hidden = this.hidden;
-    let title = 'Timeline';
-    const shown = this.data.lanes.filter((l) => !hidden.has(l.key) && l.key);
+    const scoped = this.scoped;
+    let title = this.currentTimeline?.name ?? 'Timeline';
+    const shown = scoped.lanes.filter((l) => !hidden.has(l.key) && l.key);
     if (this.mode === 'feed') {
       // The Feed shows one project from start to end, so export that.
       const lane = this.feedLaneOf();
       if (lane) {
-        hidden = new Set(this.data.lanes.filter((l) => l !== lane).map((l) => l.key));
+        hidden = new Set(scoped.lanes.filter((l) => l !== lane).map((l) => l.key));
         title = lane.name;
         const r = projectRange(lane);
         if (r) {
@@ -463,12 +535,13 @@ export class TimelineView extends View {
         }
       }
     } else if (shown.length === 1) title = shown[0].name;
-    new TimelineExportModal(this.data, { win, hidden, title }, format).open();
+    new TimelineExportModal(scoped, { win, hidden, title }, format).open();
   }
 
   private renderToolbar(): void {
     clear(this.toolbar);
     const w = this.win;
+    const scoped = this.scoped;
     const today = parts(todayNum());
     const goToday = () => this.setWindow(today.y, Math.floor(today.m / this.months) * this.months);
     const zoom = (n: number) => {
@@ -476,15 +549,16 @@ export class TimelineView extends View {
       const anchor = parts(t >= w.start && t <= w.end ? t : w.start);
       this.setWindow(anchor.y, Math.floor(anchor.m / n) * n, n);
     };
-    const sharp = planSharpness(this.data, this.hidden);
+    const sharp = planSharpness(scoped, this.hidden);
     const newMenu = (e: MouseEvent) =>
       showMenu(e, [
         { title: 'New milestone', icon: 'Milestone', onClick: () => this.newItem({ type: 'milestone' }) },
         { title: 'New phase', icon: 'Rows3', onClick: () => this.newItem({ type: 'phase' }) },
+        { title: 'New deliverable', icon: 'FileCheck2', onClick: () => this.newItem({ type: 'deliverable' }) },
       ]);
     const lanesMenu = (e: MouseEvent) => {
-      const entries: MenuEntry[] = this.data.lanes.map((l) => ({
-        title: l.name,
+      const entries: MenuEntry[] = scoped.lanes.map((l) => ({
+        title: this.timeline == null && this.data.timelines.length > 1 ? `${l.name} · ${timelineByKey(this.data, l.timeline)?.name ?? ''}` : l.name,
         checked: !this.hidden.has(l.key),
         onClick: () => {
           if (this.hidden.has(l.key)) this.hidden.delete(l.key);
@@ -495,9 +569,9 @@ export class TimelineView extends View {
       if (this.hidden.size) entries.push('separator', { title: 'Show all projects', onClick: () => { this.hidden.clear(); this.changed(); } });
       showMenu(e, entries.length ? entries : [{ title: 'No projects yet', disabled: true }]);
     };
-    const shownLanes = this.data.lanes.length - this.data.lanes.filter((l) => this.hidden.has(l.key)).length;
+    const shownLanes = scoped.lanes.length - scoped.lanes.filter((l) => this.hidden.has(l.key)).length;
     const feedLane = this.mode === 'feed' ? this.feedLaneOf() : null;
-    const visibleMs = feedLane ? feedLane.milestones : this.data.lanes.filter((l) => !this.hidden.has(l.key)).flatMap((l) => l.milestones);
+    const visibleMs = feedLane ? feedLane.milestones : scoped.lanes.filter((l) => !this.hidden.has(l.key)).flatMap((l) => l.milestones);
     const next = nextUp(visibleMs);
     const late = visibleMs.filter((m) => isOverdue(m)).sort((a, b) => a.span.to - b.span.to);
     const mod = navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl+';
@@ -514,14 +588,15 @@ export class TimelineView extends View {
       late.length
         ? h('button', { class: 'tl-late', type: 'button', title: late.map((m) => `${m.title}: ${milestoneRel(m)}`).join('\n'), onclick: () => this.reveal(late[0].path) }, icon('CircleAlert', 13), `${late.length} late`)
         : null);
-    // The Feed shows one whole project, so it picks a project instead of a stretch of time.
+    // The Feed tells a whole timeline (or one project of it) top to bottom, so it picks a project instead of a stretch of time.
     let nav: HTMLElement;
     if (this.mode === 'feed') {
       const pick = h('select', { class: 'dropdown tl-feed-pick', 'aria-label': 'Project' },
-        ...this.data.lanes.map((l) => h('option', { value: l.key, selected: l === feedLane }, l.name)));
+        h('option', { value: '', selected: !feedLane }, 'All projects'),
+        ...scoped.lanes.map((l) => h('option', { value: l.key, selected: l === feedLane }, l.name)));
       pick.addEventListener('change', () => {
-        this.feedLane = pick.value;
-        if (this.selected?.startsWith('lane:')) this.selected = `lane:${pick.value}`;
+        this.feedLane = pick.value === '' ? null : pick.value;
+        if (this.selected?.startsWith('lane:') && pick.value) this.selected = `lane:${pick.value}`;
         this.changed();
       });
       nav = h('div', { class: 'tl-nav' }, pick,
@@ -533,14 +608,22 @@ export class TimelineView extends View {
         h('button', { class: 'clickable-icon', type: 'button', title: 'Later', 'aria-label': 'Later', onclick: () => this.setWindow(this.year, this.month + this.months) }, icon('ChevronRight', 16)),
         h('button', { class: 'btn btn-small', type: 'button', onclick: goToday }, 'Today'));
     }
+    const views = h('div', { class: 'tl-switch tl-views', role: 'tablist', 'aria-label': 'View' });
+    for (const [value, text] of [['lanes', 'Lanes'], ['agenda', 'Agenda'], ['feed', 'Feed']] as [Mode, string][]) {
+      views.appendChild(h('button', {
+        type: 'button', role: 'tab', class: value === this.mode ? 'is-active' : '', 'aria-selected': String(value === this.mode), 'aria-pressed': String(value === this.mode),
+        onclick: () => {
+          if (value === this.mode) return;
+          // The Feed starts on the project of what's selected, else every project in the timeline.
+          if (value === 'feed') this.feedLane = this.selectedLane()?.key ?? null;
+          this.mode = value;
+          this.changed();
+        },
+      }, text));
+    }
     const bits: (HTMLElement | null)[] = [
       nav,
       this.mode === 'feed' ? null : seg<string>([['12', 'Year'], ['6', 'Half'], ['3', 'Quarter']], String(this.months), (v) => zoom(Number(v)), 'Zoom'),
-      seg<Mode>([['lanes', 'Lanes'], ['agenda', 'Agenda'], ['feed', 'Feed']], this.mode, (v) => {
-        if (v === 'feed') this.feedLane = this.feedLaneOf()?.key ?? null;
-        this.mode = v;
-        this.changed();
-      }, 'View'),
       history,
       status,
       h('div', { class: 'tl-sharp', title: 'How much of the plan has exact dates' },
@@ -548,17 +631,105 @@ export class TimelineView extends View {
         h('div', { class: 'tl-sharp-bar' }, h('div', { style: { width: `${sharp.pct}%` } })),
         h('div', { class: 'tl-sharp-sub' }, `${sharp.exact} exact · ${sharp.rough} rough · ${sharp.undated} no date`)),
       h('div', { class: 'tl-toolbar-end' },
-        this.mode === 'agenda' ? h('button', { class: `btn btn-small${this.showSteps ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(this.showSteps), onclick: () => { this.showSteps = !this.showSteps; this.changed(); } }, 'Phase steps') : null,
         this.mode === 'feed' ? null : h('button', { class: 'btn btn-small', type: 'button', onclick: lanesMenu }, icon('Filter', 13), `Projects (${shownLanes})`),
         h('button', { class: 'btn btn-small tl-export', type: 'button', title: 'Save a picture of the timeline as a PDF or PNG, for a status meeting', onclick: () => this.exportDialog() }, icon('Download', 13), 'Export'),
-        h('button', { class: 'btn btn-small mod-cta', type: 'button', onclick: newMenu }, icon('Plus', 13), 'New')),
+        h('button', { class: 'btn btn-small mod-cta', type: 'button', onclick: newMenu }, icon('Plus', 13), 'New'),
+        views),
     ];
     this.toolbar.append(...bits.filter((x): x is HTMLElement => !!x));
+    this.renderTabs();
+  }
+
+  /** The second row: a tab per timeline, and the switches of the view that's open. */
+  private renderTabs(): void {
+    clear(this.tabs);
+    const tls = this.data.timelines;
+    const cur = this.currentTimeline;
+    if (tls.length > 1) {
+      const group = h('div', { class: 'tl-tl-tabs', role: 'group', 'aria-label': 'Timeline' });
+      const tab = (key: string | null, name: string, colors: string[], title: string) => {
+        const on = (cur?.key ?? null) === key;
+        const el = h('button', { type: 'button', class: `tl-tl-tab${on ? ' is-active' : ''}`, 'aria-pressed': String(on), title, onclick: () => this.setTimeline(key) },
+          h('span', { class: 'tl-tl-dots' }, ...colors.map((c) => {
+            const dot = h('span', { class: 'tl-tl-dot' });
+            dot.style.setProperty('--tl-hue', c);
+            return dot;
+          })),
+          h('span', null, name));
+        if (key != null) {
+          el.style.setProperty('--tl-hue', colors[0]);
+          el.addEventListener('contextmenu', (e) => this.colorMenu(e, key));
+        }
+        return el;
+      };
+      group.appendChild(tab(null, 'All', tls.map((t) => t.color), 'Every timeline, stacked'));
+      for (const t of tls) group.appendChild(tab(t.key, t.name, [t.color], `${t.name}${t.folder ? ` (the ${t.folder} folder)` : t.key ? ' (notes with this timeline)' : ' (notes at the top of the vault)'}. Right-click to change its colour.`));
+      this.tabs.appendChild(group);
+    }
+    // How much is waiting for a milestone that isn't passed yet.
+    const scoped = this.scoped;
+    const waitTasks = scoped.tasks.filter((t) => t.waiting).length;
+    const waitOuts = scoped.deliverables.filter((d) => d.waiting).length;
+    if (waitTasks || waitOuts) {
+      const parts2 = [waitTasks ? `${waitTasks} task${waitTasks === 1 ? '' : 's'}` : '', waitOuts ? `${waitOuts} deliverable${waitOuts === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+      this.tabs.appendChild(h('div', { class: 'tl-waiting', title: 'They can still be started: Cairn asks first.' }, icon('Lock', 13), `${parts2} waiting for a milestone`));
+    }
+    const end = h('div', { class: 'tl-tabs-end' });
+    if (this.mode === 'lanes') {
+      const groups = this.timeline == null && tls.filter((t) => t.lanes.some((l) => !this.hidden.has(l.key))).length > 1;
+      if (groups) {
+        const all = tls.every((t) => this.folded.has(t.key));
+        end.appendChild(h('button', { class: 'btn btn-small tl-fold-all', type: 'button', onclick: () => {
+          if (all) this.folded.clear();
+          else for (const t of tls) this.folded.add(t.key);
+          this.changed();
+        } }, all ? 'Open timelines' : 'Fold timelines'));
+      }
+      if (scoped.tasks.length) {
+        end.appendChild(h('button', {
+          class: `tl-toggle${this.allTasks ? ' is-on' : ''}`, type: 'button', role: 'switch', 'aria-checked': String(this.allTasks),
+          title: this.allTasks ? 'Fold the tasks back under their milestones' : 'Show every task under its milestone. Click a milestone to open just its own.',
+          onclick: () => {
+            this.allTasks = !this.allTasks;
+            this.openGates.clear();
+            this.changed();
+          },
+        }, h('span', { class: 'tl-toggle-track' }, h('span', { class: 'tl-toggle-knob' })), 'All tasks'));
+      }
+    } else if (this.mode === 'agenda') {
+      const kinds = h('div', { class: 'tl-kinds', role: 'group', 'aria-label': 'Show' });
+      for (const [k, label] of KINDS) {
+        const on = this.kinds.has(k);
+        kinds.appendChild(h('button', { type: 'button', class: `tl-kind${on ? ' is-on' : ''}`, 'aria-pressed': String(on), onclick: () => {
+          if (on) this.kinds.delete(k);
+          else this.kinds.add(k);
+          if (!this.kinds.size) this.kinds.add(k);
+          this.changed();
+        } }, label));
+      }
+      end.appendChild(kinds);
+      if (this.kinds.has('phase')) end.appendChild(h('button', { class: `btn btn-small${this.showSteps ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(this.showSteps), onclick: () => { this.showSteps = !this.showSteps; this.changed(); } }, 'Phase steps'));
+    }
+    if (end.childElementCount) this.tabs.appendChild(end);
+    this.tabs.hidden = !this.tabs.childElementCount;
+  }
+
+  /** Right-click a timeline's tab: pick its colour. */
+  private colorMenu(e: MouseEvent, key: string): void {
+    e.preventDefault();
+    const tl = timelineByKey(this.data, key);
+    if (!tl) return;
+    const own = (app.settings as unknown as { timeline?: { colors?: Record<string, string> } }).timeline?.colors?.[key];
+    showMenu(e, [
+      ...TIMELINE_PALETTE.map((c) => ({ title: c.name, checked: tl.color.toLowerCase() === c.hex.toLowerCase(), onClick: () => void setTimelineColor(key, c.hex) })),
+      'separator',
+      { title: 'Automatic', checked: !own, onClick: () => void setTimelineColor(key, null) },
+    ]);
   }
 
   private renderMain(): void {
     // Redrawing rebuilds everything inside, so keep the scroll position (clicking or saving shouldn't jump to the top).
-    const key = `${this.mode}|${this.mode === 'feed' ? this.feedLaneOf()?.key ?? '' : ''}`;
+    const key = `${this.mode}|${this.timeline ?? ''}|${this.mode === 'feed' ? this.feedLaneOf()?.key ?? '' : ''}`;
     const keep = key === this.scrollKey;
     const top = this.main.scrollTop;
     const left = this.main.scrollLeft;
@@ -573,12 +744,18 @@ export class TimelineView extends View {
   private drawMain(): void {
     this.lastWidth = this.main.clientWidth;
     this.content.className = 'tl-content';
-    if (!this.data.milestones.length && !this.data.phases.length) {
+    const tl = this.currentTimeline;
+    this.content.classList.toggle('is-one-timeline', !!tl);
+    if (tl) this.content.style.setProperty('--tl-hue', tl.color);
+    else this.content.style.removeProperty('--tl-hue');
+    const data = this.scoped;
+    if (!this.data.milestones.length && !this.data.phases.length && !this.data.deliverables.length) {
       clear(this.content);
       this.content.appendChild(
         h('div', { class: 'tl-empty' },
           h('div', { class: 'tl-empty-title' }, 'Plan your year'),
-          h('p', null, 'A milestone is a moment you tick off, like "Beta live": a note tagged #milestone. A phase is a stretch of work you\'re in, like "Build": a note tagged #phase, whose bullets are the steps along the way. A phase can end at a milestone, and then moves with it. Give either one a project to put it in that project\'s lane.'),
+          h('p', null, 'A milestone is a gate you mark as passed, like "Beta live": a note tagged #milestone, with what passing it means under a "Done when" heading. A phase is a stretch of work you\'re in, like "Build": a note tagged #phase, whose bullets are the steps along the way. A deliverable is something you hand over on a date, like a paper or a report: a note tagged #deliverable. Give any of them a project to put it in that project\'s lane.'),
+          h('p', null, 'Tasks hang on a milestone: before: [[Beta live]] if it\'s needed to pass it, after: [[Beta live]] if it waits for it. Each top-level folder is its own timeline, with its own colour.'),
           h('p', null, 'Dates can start rough and get sharper: leave it empty, or write 2027-Q2, 2027-06, 2027-06-17, or a period like 2027-06..2027-06-30.'),
           h('div', { class: 'tl-empty-actions' },
             h('button', { class: 'btn mod-cta', type: 'button', onclick: () => this.newItem({ type: 'milestone' }) }, icon('Plus', 14), 'New milestone'),
@@ -589,30 +766,48 @@ export class TimelineView extends View {
     const onOpen = (path: string) => openNote(path);
     if (this.mode === 'feed') {
       const lane = this.feedLaneOf();
-      if (!lane) return;
-      renderFeed(this.content, this.data, {
-        lane, selected: this.selected, celebrate: this.celebrate,
+      const lanes = lane ? [lane] : data.lanes.filter((l) => !this.hidden.has(l.key));
+      if (!lanes.length) {
+        clear(this.content);
+        this.content.appendChild(h('div', { class: 'pane-empty' }, 'Nothing in this timeline yet.'));
+        return;
+      }
+      renderFeed(this.content, data, {
+        lane: lanes[0], lanes: lane ? undefined : lanes, title: tl ? tl.name : 'All timelines', selected: this.selected, celebrate: this.celebrate,
         onSelect: (i) => this.select(i.path),
         onOpen,
         onSelectLane: (l) => this.selectLane(l),
         onReached: (m, reached) => this.markReached(m, reached),
-        onTask: (path) => {
-          const t = tasks?.get(path);
-          if (t) void this.act(`Tick "${t.title}"`, () => tasks.toggleComplete(t));
-        },
-        onAddTask: (m) => new QuickAddModal(` +[[${app.vault.linkText(m.file)}]]`).open(),
+        onTask: (path) => this.tickTask(path),
+        onSelectTask: (t) => this.select(t.path),
+        onAddTask: (m) => this.addTask(m, 'before'),
       });
       this.celebrate = null;
       return;
     }
     if (this.mode === 'agenda') {
-      renderAgenda(this.content, this.data, { win: this.win, selected: this.selected, hidden: this.hidden, showSteps: this.showSteps, onSelect: (i) => this.select(i.path), onOpen, onMove: (item, span) => this.move(item, span) });
+      renderAgenda(this.content, data, {
+        win: this.win, selected: this.selected, hidden: this.hidden, showSteps: this.showSteps, kinds: this.kinds, showTimeline: !tl && this.data.timelines.length > 1,
+        onSelect: (i) => this.select(i.path), onOpen, onMove: (item, span) => this.move(item, span),
+        onSelectTask: (t) => this.select(t.path), onTask: (t) => this.tickTask(t.path),
+      });
       return;
     }
-    renderLanes(this.content, this.data, {
+    renderLanes(this.content, data, {
       win: this.win,
       selected: this.selected,
       hidden: this.hidden,
+      groups: !tl,
+      folded: this.folded,
+      onFold: (key) => {
+        if (this.folded.has(key)) this.folded.delete(key);
+        else this.folded.add(key);
+        this.changed();
+      },
+      openGates: this.openGates,
+      allTasks: this.allTasks,
+      onToggleGate: (m) => this.toggleGate(m),
+      onSelectTask: (t) => this.select(t.path),
       onSelect: (i) => this.select(i.path),
       onOpen,
       onMove: (item, span, endDelta) => this.move(item, span, endDelta),
@@ -640,27 +835,60 @@ export class TimelineView extends View {
         }, phase.path);
       },
       onAdd: (lane, day, anchor) => {
-        const init = { project: lane.key ? lane.name : '', when: day == null ? '' : whenToString(windowOf('month', day)) };
+        const init = { project: lane.key ? lane.name : '', when: day == null ? '' : whenToString(windowOf('month', day)), timeline: lane.timeline };
         if (!anchor) return this.newItem({ type: 'milestone', ...init });
         new Menu([
           { title: `New milestone in ${lane.name}`, icon: 'Milestone', onClick: () => this.newItem({ type: 'milestone', ...init }) },
           { title: `New phase in ${lane.name}`, icon: 'Rows3', onClick: () => this.newItem({ type: 'phase', ...init }) },
+          { title: `New deliverable in ${lane.name}`, icon: 'FileCheck2', onClick: () => this.newItem({ type: 'deliverable', ...init }) },
         ]).showBelow(anchor);
       },
     });
+  }
+
+  /** Tick a task done, or not. */
+  tickTask(path: string): void {
+    const t = tasks?.get(path);
+    if (t) void this.act(`${tasks.isCompleted(t) ? 'Untick' : 'Tick'} "${t.title}"`, () => tasks.toggleComplete(t));
+  }
+
+  /**
+   * Start a task (or set another status). One that waits for a milestone that isn't passed
+   * yet can still be started: the block is soft, so Cairn asks first.
+   */
+  async setTaskStatus(g: GateTask, value: string): Promise<void> {
+    const t = tasks?.get(g.path);
+    if (!t || t.status === value) return;
+    if (g.waiting && !tasks.status(value).isCompleted && value !== tasks.openStatus()) {
+      const m = this.data.byPath.get(g.milestone);
+      const ok = await confirm('Start it anyway?', `${g.title} waits for ${m?.title ?? 'a milestone'}, which isn't passed yet.`, 'Start anyway', false);
+      if (!ok) return;
+    }
+    void this.act(`Set "${t.title}" to ${tasks.status(value).label}`, () => tasks.setStatus(t, value));
+  }
+
+  /** A new task, needed for a milestone or waiting for it. */
+  addTask(m: Milestone, rel: 'before' | 'after'): void {
+    new QuickAddModal('', (path) => {
+      this.selected = m.path;
+      this.openGates.add(m.path);
+      void this.act(`Add a task ${rel === 'before' ? 'needed for' : 'waiting for'} "${m.title}"`, () => setTaskGate(path, rel, m));
+    }).open();
   }
 
   /** Mark a milestone reached (or not), and say how far along its project is. */
   markReached(m: Milestone, reached: boolean): void {
     this.selected = m.path;
     if (reached) this.celebrate = m.path;
-    void this.act(reached ? `Mark "${m.title}" reached` : `Mark "${m.title}" not reached`, async () => {
+    void this.act(reached ? `Mark "${m.title}" passed` : `Mark "${m.title}" not passed`, async () => {
       await setReached(m, reached);
       if (!reached) return;
       const lane = this.data.lanes.find((l) => l.milestones.includes(m));
       const done = (lane?.milestones.filter((x) => x.reached).length ?? 0) + 1;
       const total = lane?.milestones.length ?? 1;
-      notice(done >= total ? `${m.title} reached. That's every milestone${lane?.key ? ` in ${lane.name}` : ''}!` : `${m.title} reached. ${done} of ${total} milestones done.`);
+      const free = m.waiting.filter((t) => !t.done).length + m.outs.length;
+      const unlocked = free ? ` ${free === 1 ? 'One thing that waited for it can' : `${free} things that waited for it can`} start now.` : '';
+      notice(done >= total ? `${m.title} passed. That's every milestone${lane?.key ? ` in ${lane.name}` : ''}!${unlocked}` : `${m.title} passed. ${done} of ${total} milestones done.${unlocked}`);
     });
   }
 
@@ -669,7 +897,8 @@ export class TimelineView extends View {
     void this.act(`Move "${item.title}"`, () => moveItem(this.data, item, span, endDelta), item.path);
   }
 
-  newItem(init: Partial<{ type: 'milestone' | 'phase'; project: string; phasePath: string; when: string }>): void {
+  newItem(init: Partial<NewInit>): void {
+    if (init.timeline === undefined) init = { ...init, timeline: this.timeline };
     new NewItemModal(this.data, init, (path, span) => {
       this.selected = path;
       if (span.kind !== 'none' && (span.to < this.win.start || span.from > this.win.end)) {
@@ -693,36 +922,45 @@ export class TimelineView extends View {
 
   private drawPanel(): void {
     clear(this.panel);
+    this.panel.style.removeProperty('--tl-hue');
     const laneSel = this.selected?.startsWith('lane:') ? this.data.lanes.find((l) => `lane:${l.key}` === this.selected) : null;
     if (laneSel) return this.projectPanel(laneSel);
     const item = this.selected ? this.data.byPath.get(this.selected) : null;
     if (!item) {
+      const task = this.selected ? gateTask(this.data, this.selected) : null;
+      if (task) return this.taskPanel(task);
       this.panel.append(
-        h('div', { class: 'tl-panel-hint' }, 'Select a milestone or phase to refine it.'),
+        h('div', { class: 'tl-panel-hint' }, 'Select a milestone, phase, deliverable or task to refine it.'),
         h('div', { class: 'tl-legend' },
+          h('div', null, h('span', { class: 'tl-glyph' }), 'Milestone: a gate you mark as passed. Click it to show its tasks.'),
+          h('div', null, h('span', { class: 'tl-glyph is-reached' }), 'Passed'),
           h('div', null, h('span', { class: 'tl-glyph is-rough' }), 'Rough date: sometime in a quarter, month or week'),
-          h('div', null, h('span', { class: 'tl-glyph' }), 'Exact day'),
-          h('div', null, h('span', { class: 'tl-glyph is-reached' }), 'Reached'),
-          h('div', null, h('span', { class: 'tl-chip-bar' }), 'Phase, with a dot for each step'),
-          h('div', null, h('span', { class: 'tl-chip-bar is-current' }), 'Phase in progress (accent edge), finished (filled) or running late (red)'),
+          h('div', null, h('span', { class: 'tl-task-sample' }), 'Task: needed for a milestone (left of its line) or waiting for it (right, dashed with a lock)'),
+          h('div', null, docGlyph(), 'Deliverable: something handed over on a date. Dashed while it waits for a milestone.'),
+          h('div', null, h('span', { class: 'tl-chip-bar is-tint' }), 'Phase: a tint over its months, with a dot for each step'),
+          h('div', null, h('span', { class: 'tl-tl-dot' }), 'Colour says which timeline: the top-level folder a note is in, or its timeline: property. Right-click a timeline tab to change its colour.'),
+          h('div', null, h('span', { class: 'tl-chip-bar is-current' }), 'Phase in progress (strong edge), finished (filled) or running late (red)'),
           h('div', null, h('span', { class: 'tl-glyph is-next' }), 'Next up: the first milestone still to come in each project'),
           h('div', null, h('span', { class: 'tl-dep-sample' }), 'A phase that waits for something: it starts after that is done'),
           h('div', null, h('span', { class: 'tl-was is-later' }, 'was Mar'), 'Slipped: it moved off the first date it had'),
           h('div', null, h('span', { class: 'tl-status-pill is-at-risk' }, 'At risk'), 'How a project is going. Click its name to set it, or let Cairn work it out (dashed).'),
           h('div', null, 'Drag a bar or milestone to move it, or drag its edge to stretch it. Double-click an edge to make it rough or exact. Drop the end of a phase on a milestone to make the phase end there, or drop its start on the end of something to make it wait for that.'),
           h('div', null, `Made a mistake? ${navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl+'}Z undoes it.`),
-          h('div', { class: 'tl-keys' }, 'Keyboard: ', h('kbd', null, '↑'), h('kbd', null, '↓'), ' pick a project or item, ', h('kbd', null, '←'), h('kbd', null, '→'), ' move it a step (', h('kbd', null, 'Shift'), ' for bigger steps), ', h('kbd', null, 'Enter'), ' opens it, ', h('kbd', null, 'Space'), ' marks a milestone reached, ', h('kbd', null, 'Esc'), ' lets go.'),
+          h('div', { class: 'tl-keys' }, 'Keyboard: ', h('kbd', null, '↑'), h('kbd', null, '↓'), ' pick a project or item, ', h('kbd', null, '←'), h('kbd', null, '→'), ' move it a step (', h('kbd', null, 'Shift'), ' for bigger steps), ', h('kbd', null, 'Enter'), ' opens it, ', h('kbd', null, 'Space'), ' marks a milestone passed, ', h('kbd', null, 'Esc'), ' lets go.'),
           h('div', null, 'Drag a "no date yet" chip onto a lane, or onto a month in the Agenda, to give it a month. The + next to a project adds a milestone or phase to it; double-clicking a lane adds a milestone in that month.')),
       );
       return;
     }
-    const lane = this.data.lanes.find((l) => (item.type === 'milestone' ? l.milestones.includes(item) : l.phases.includes(item)));
+    const lane = this.data.lanes.find((l) => [...l.milestones, ...l.phases, ...l.deliverables].some((x) => x.path === item.path));
     const apply = (span: Span) => void this.act(`Change the date of "${item.title}"`, () => moveItem(this.data, item, span), item.path);
     const section = (title: string, ...children: (HTMLElement | null)[]) => h('div', { class: 'tl-panel-section' }, h('div', { class: 'tl-panel-label' }, title), ...children);
+    const tl = timelineByKey(this.data, item.timeline);
+    if (tl) this.panel.style.setProperty('--tl-hue', tl.color);
+    const kind = item.type === 'milestone' ? 'Milestone' : item.type === 'deliverable' ? 'Deliverable' : 'Phase';
 
     this.panel.append(
       h('div', { class: 'tl-panel-head' },
-        h('div', { class: 'tl-panel-kind' }, `${item.type === 'milestone' ? 'Milestone' : 'Phase'}${lane?.key ? ` · ${lane.name}` : ''}`),
+        h('div', { class: 'tl-panel-kind' }, this.data.timelines.length > 1 && tl ? h('span', { class: 'tl-tl-dot', title: tl.name }) : null, `${kind}${lane?.key ? ` · ${lane.name}` : ''}${this.data.timelines.length > 1 && tl ? ` · ${tl.name}` : ''}`),
         h('button', { class: 'clickable-icon tl-panel-close', type: 'button', title: 'Close', 'aria-label': 'Close details', onclick: () => this.select(null) }, icon('X', 14))),
       h('button', { class: 'tl-panel-title', type: 'button', title: 'Open note', onclick: () => openNote(item.path) }, item.title),
     );
@@ -745,8 +983,8 @@ export class TimelineView extends View {
           }
           apply(withPrecision(span, m as Precision, this.fallbackDay()));
         };
-        when = section('When',
-          h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), milestoneRel(item) ? ` · ${milestoneRel(item)}` : ''),
+        when = section(item.type === 'deliverable' ? 'Due' : 'When',
+          h('div', { class: `tl-when-text${isOverdue(item) ? ' is-overdue' : ''}` }, formatSpan(span), itemRel(item) ? ` · ${itemRel(item)}` : ''),
           seg<string>([['none', 'No date'], ['quarter', 'Quarter'], ['month', 'Month'], ['day', 'Day'], ['period', 'Period']], mode, setMode, 'How exact'));
         when.classList.add('tl-when');
         if (span.kind === 'point' && span.start) {
@@ -778,32 +1016,127 @@ export class TimelineView extends View {
     // Slip: where it was first planned.
     if (item.baseline) this.panel.appendChild(this.slipSection(item, section));
 
-    // Stage
-    const st = stage(item);
-    const stageRow = h('div', { class: 'tl-stages' },
-      h('span', { class: st === 'hopeful' ? 'is-active' : '' }, 'Hopeful'),
-      h('span', { class: st === 'planned' ? 'is-active' : '' }, 'Planned'),
-      item.type === 'milestone' ? h('span', { class: st === 'reached' ? 'is-active' : '' }, 'Reached') : null);
-    this.panel.appendChild(section('Stage', stageRow,
-      item.type === 'milestone'
-        ? h('button', { class: `btn btn-small${item.reached ? '' : ' mod-cta'}`, type: 'button', onclick: () => this.markReached(item, !item.reached) }, item.reached ? 'Not reached after all' : 'Mark reached')
-        : null));
+    // Stage: how sure the date is, and for a milestone whether it's passed; a deliverable has its own steps.
+    if (item.type === 'deliverable') this.deliverableSections(item, section);
+    else {
+      const st = stage(item);
+      const stageRow = h('div', { class: 'tl-stages' },
+        h('span', { class: st === 'hopeful' ? 'is-active' : '' }, 'Hopeful'),
+        h('span', { class: st === 'planned' ? 'is-active' : '' }, 'Planned'),
+        item.type === 'milestone' ? h('span', { class: st === 'reached' ? 'is-active' : '' }, 'Passed') : null);
+      this.panel.appendChild(section('Stage', stageRow,
+        item.type === 'milestone'
+          ? h('button', { class: `btn btn-small${item.reached ? '' : ' mod-cta'}`, type: 'button', onclick: () => this.markReached(item, !item.reached) }, item.reached ? 'Not passed after all' : 'Mark as passed')
+          : null));
+    }
 
     if (item.type === 'milestone') this.milestoneSections(item, section);
-    else this.phaseSections(item, section);
+    else if (item.type === 'phase') this.phaseSections(item, section);
 
     this.panel.appendChild(h('div', { class: 'tl-panel-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => openNote(item.path) }, icon('FileText', 14), 'Open note')));
   }
 
   private milestoneSections(m: Milestone, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): void {
+    // What passing it means.
+    const crit = h('ul', { class: 'tl-done-when' }, ...m.doneWhen.map((c) => h('li', null, c)));
+    const addCrit = h('input', { type: 'text', class: 'text-input', placeholder: 'Add what has to be true, e.g. Results checked by my supervisor', 'aria-label': 'Add to Done when' });
+    addCrit.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !addCrit.value.trim()) return;
+      e.preventDefault();
+      const text = addCrit.value;
+      addCrit.value = '';
+      void this.act(`Add "${text.trim()}" to what "${m.title}" needs`, () => addDoneWhen(m, text));
+    });
+    this.panel.appendChild(section('Done when', m.doneWhen.length ? crit : h('div', { class: 'tl-panel-note' }, 'Say what has to be true to pass it. It\'s kept as bullets under "Done when" in the note.'), addCrit));
+
+    const taskRow = (t: GateTask) => {
+      const box = h('input', { type: 'checkbox', class: 'task-checkbox', checked: t.done, 'aria-label': t.title });
+      box.addEventListener('change', () => this.tickTask(t.path));
+      return h('div', { class: `tl-list-row is-step${t.done ? ' is-done' : ''}${t.waiting ? ' is-waiting' : ''}`, dataset: { path: t.path } }, box,
+        t.waiting ? icon('Lock', 12) : null,
+        h('button', { class: 'tl-link', type: 'button', title: 'Show this task (double-click opens it)', onclick: () => this.select(t.path), ondblclick: () => openNote(t.path) }, t.title),
+        h('span', { class: 'tl-step-when' }, t.active ? 'in progress' : t.span.kind === 'none' ? '' : formatSpan(t.span, true)));
+    };
+    const needed = h('div', { class: 'tl-list' }, ...m.needed.map(taskRow));
+    this.panel.appendChild(section(`Needed to pass it${m.needed.length ? ` · ${m.tasksDone} of ${m.needed.length} done` : ''}`,
+      m.needed.length ? needed : h('div', { class: 'tl-panel-note' }, 'No tasks yet. A task is needed for this milestone when its note says before: [[' + m.title + ']].'),
+      h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.addTask(m, 'before') }, icon('Plus', 13), 'Add a task it needs')));
+
+    const outs = m.outs.map((p) => this.data.byPath.get(p)).filter((x): x is Deliverable => x?.type === 'deliverable');
+    const waits = h('div', { class: 'tl-list' }, ...m.waiting.map(taskRow), ...outs.map((d) => h('button', { class: 'tl-list-row', type: 'button', onclick: () => this.select(d.path) }, docGlyph(d.waiting ? 'is-waiting' : ''), h('span', null, d.title), h('span', { class: 'tl-step-when' }, DELIVERABLE_LABEL[d.status]))));
+    this.panel.appendChild(section('Waits for it',
+      m.waiting.length || outs.length ? waits : null,
+      h('div', { class: 'tl-panel-note' }, m.reached ? 'It\'s passed, so all of these can go ahead.' : m.waiting.length || outs.length ? 'These can still be started: Cairn asks first.' : 'Nothing waits for it yet. A task waits for it when its note says after: [[' + m.title + ']].'),
+      h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.addTask(m, 'after') }, icon('Plus', 13), 'Add a task that waits for it')));
+
     const phase = m.phasePath ? this.data.byPath.get(m.phasePath) : null;
     if (phase) this.panel.appendChild(section('Phase', h('button', { class: 'tl-link', type: 'button', onclick: () => this.select(phase.path) }, phase.title)));
-    const list = h('div', { class: 'tl-list' });
-    for (const t of m.openTasks.slice(0, 8)) list.appendChild(h('button', { class: 'tl-list-row', type: 'button', onclick: () => openNote(t.path) }, h('span', { class: 'tl-box' }), h('span', null, t.title)));
-    this.panel.appendChild(section('Tasks',
-      h('div', { class: 'tl-panel-note' }, m.tasksTotal ? `${m.tasksDone} of ${m.tasksTotal} done` : 'None yet. A task counts toward this milestone when it has this note as its project.'),
-      m.openTasks.length ? list : null,
-      h('button', { class: 'btn btn-small', type: 'button', onclick: () => new QuickAddModal(` +[[${app.vault.linkText(m.file)}]]`).open() }, icon('Plus', 13), 'Add task')));
+  }
+
+  /** A deliverable: how far along it is, who it's for, and what it waits for. */
+  private deliverableSections(d: Deliverable, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): void {
+    const steps = seg<DeliverableStatus>(DELIVERABLE_STEPS.map((s) => [s, DELIVERABLE_LABEL[s]]), d.status, (v) => {
+      if (v !== d.status) void this.act(`Set "${d.title}" to ${DELIVERABLE_LABEL[v].toLowerCase()}`, () => setDeliverableStatus(d, v), d.path);
+    }, 'Status');
+    steps.classList.add('tl-out-steps');
+    this.panel.appendChild(section('Status', steps,
+      d.waiting ? h('div', { class: 'tl-panel-note' }, 'It waits for a milestone that isn\'t passed yet. You can still work on it.') : null));
+    const gate = d.after ? this.data.byPath.get(d.after) : null;
+    const lane = this.data.lanes.find((l) => l.deliverables.includes(d));
+    const own = lane?.milestones ?? [];
+    const rest = this.data.milestones.filter((m) => !own.includes(m));
+    const option = (m: Milestone) => h('option', { value: m.path, selected: m.path === d.after }, `${m.title} · ${formatSpan(m.span, true)}`);
+    const pick = h('select', { class: 'dropdown', 'aria-label': 'Waits for' },
+      h('option', { value: '', selected: !d.after }, 'Nothing: it can go ahead any time'),
+      ...(own.length ? [h('optgroup', { label: lane?.key ? lane.name : 'No project' }, ...own.map(option))] : []),
+      ...(rest.length ? [h('optgroup', { label: 'Other projects' }, ...rest.map(option))] : []));
+    pick.addEventListener('change', () => {
+      const m = pick.value ? this.data.byPath.get(pick.value) : null;
+      void this.act(m ? `Make "${d.title}" wait for "${m.title}"` : `Let "${d.title}" go ahead any time`, () => setDeliverableAfter(d, m?.type === 'milestone' ? m : null), d.path);
+    });
+    this.panel.appendChild(section('Waits for', pick,
+      d.afterBroken ? h('div', { class: 'tl-panel-note is-warning' }, `The note says after: ${d.afterBroken}, which isn't a milestone.`) : null,
+      gate ? h('button', { class: 'tl-link', type: 'button', onclick: () => this.select(gate.path) }, `Show ${gate.title}`) : null));
+    this.panel.appendChild(section('For', h('div', { class: 'tl-panel-note' }, d.forWhom || d.kind ? [d.kind, d.forWhom ? `for ${d.forWhom}` : ''].filter(Boolean).join(' · ') : 'Who it goes to and what it is are kept in the note as for: and kind:.')));
+  }
+
+  /** A task that hangs on a milestone. */
+  private taskPanel(g: GateTask): void {
+    const section = (title: string, ...children: (HTMLElement | null)[]) => h('div', { class: 'tl-panel-section' }, h('div', { class: 'tl-panel-label' }, title), ...children);
+    const m = this.data.byPath.get(g.milestone) as Milestone | undefined;
+    const tl = timelineByKey(this.data, g.timeline);
+    if (tl) this.panel.style.setProperty('--tl-hue', tl.color);
+    this.panel.append(
+      h('div', { class: 'tl-panel-head' },
+        h('div', { class: 'tl-panel-kind' }, `Task${m ? ` · ${m.title}` : ''}`),
+        h('button', { class: 'clickable-icon tl-panel-close', type: 'button', title: 'Close', 'aria-label': 'Close details', onclick: () => this.select(null) }, icon('X', 14))),
+      h('button', { class: 'tl-panel-title', type: 'button', title: 'Open note', onclick: () => openNote(g.path) }, g.title),
+    );
+    if (tasks) {
+      const svc = tasks;
+      const statuses = svc.config.statuses.filter((x) => x.value !== 'none');
+      const pick = h('select', { class: 'dropdown', 'aria-label': 'Status' }, ...statuses.map((x) => h('option', { value: x.value, selected: x.value === g.status }, x.label)));
+      pick.addEventListener('change', () => {
+        const value = pick.value;
+        pick.value = g.status;
+        void this.setTaskStatus(g, value);
+      });
+      this.panel.appendChild(section('Status', pick,
+        h('button', { class: `btn btn-small${g.done ? '' : ' mod-cta'}`, type: 'button', onclick: () => this.tickTask(g.path) }, g.done ? 'Not done after all' : 'Mark done')));
+    }
+    this.panel.appendChild(section('When', h('div', { class: 'tl-when-text' }, g.span.kind === 'none' ? 'No dates yet' : formatSpan(g.span)),
+      h('div', { class: 'tl-panel-note' }, 'From its scheduled day to its due day, as the task note says.')));
+    if (m) {
+      const rel = seg<'before' | 'after'>([['before', 'Needed for it'], ['after', 'Waits for it']], g.rel, (v) => {
+        if (v !== g.rel) void this.act(`Make "${g.title}" ${v === 'before' ? 'needed for' : 'wait for'} "${m.title}"`, () => setTaskGate(g.path, v, m, m));
+      }, 'How it hangs on the milestone');
+      this.panel.appendChild(section('Milestone',
+        h('button', { class: 'tl-link', type: 'button', onclick: () => this.select(m.path) }, h('span', { class: `tl-glyph${m.span.exact ? '' : ' is-rough'}${m.reached ? ' is-reached' : ''}` }), ` ${m.title}`),
+        rel,
+        h('div', { class: `tl-panel-note${g.waiting ? ' is-waiting' : ''}` }, taskRelText(g, this.data) + (g.waiting ? '. You can still start it: Cairn asks first.' : m.reached && g.rel === 'after' ? '. It\'s passed, so this can go ahead.' : '.')),
+        h('button', { class: 'tl-link', type: 'button', onclick: () => void this.act(`Untie "${g.title}" from "${m.title}"`, () => setTaskGate(g.path, null, null, m)) }, 'Untie it from this milestone')));
+    }
+    this.panel.appendChild(h('div', { class: 'tl-panel-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => openNote(g.path) }, icon('FileText', 14), 'Open task')));
   }
 
   /** The When section of a phase: where it starts and where it ends, each as rough or exact as you know it. */
@@ -925,7 +1258,7 @@ export class TimelineView extends View {
       i.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : h('span', { class: `tl-glyph${i.span.exact ? '' : ' is-rough'}` }), h('span', null, i.title), h('span', { class: 'tl-step-when' }, text));
     const list = h('div', { class: 'tl-list' });
     if (next) list.appendChild(link(next, `next · ${milestoneRel(next)}`, 'is-next'));
-    for (const i of health.late) list.appendChild(link(i, i.type === 'milestone' ? milestoneRel(i) : phaseRel(i), 'is-late'));
+    for (const i of health.late) list.appendChild(link(i, itemRel(i), 'is-late'));
     for (const i of health.slipped.filter((x) => !health.late.includes(x))) list.appendChild(link(i, `was ${formatWhen(slipOf(i)!.was, true)}`, 'is-slipped'));
     this.panel.appendChild(section('Progress',
       h('div', { class: 'tl-panel-note' }, `${reached} of ${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} reached${lane.phases.length ? ` · ${finished} of ${lane.phases.length} phase${lane.phases.length === 1 ? '' : 's'} finished` : ''}`),
@@ -953,7 +1286,7 @@ export class TimelineView extends View {
   /** What a phase waits for, and whether it's in order. */
   private afterSection(p: Phase, section: (title: string, ...children: (HTMLElement | null)[]) => HTMLElement): HTMLElement {
     const preds = p.after.map((a) => this.data.byPath.get(a)).filter((x): x is TimelineItem => !!x);
-    const glyph = (x: TimelineItem) => (x.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : h('span', { class: `tl-glyph${x.span.exact ? '' : ' is-rough'}${x.reached ? ' is-reached' : ''}` }));
+    const glyph = (x: TimelineItem) => (x.type === 'phase' ? h('span', { class: 'tl-chip-bar' }) : x.type === 'deliverable' ? docGlyph() : h('span', { class: `tl-glyph${x.span.exact ? '' : ' is-rough'}${x.reached ? ' is-reached' : ''}` }));
     const endText = (x: TimelineItem) => {
       if (x.span.kind === 'none') return 'no date yet';
       if (x.type === 'milestone') return formatSpan(x.span, true);
@@ -1056,42 +1389,60 @@ export class TimelineView extends View {
 // ------------------------------------------------------------------ new milestone / phase
 
 class NewItemModal extends Modal {
-  constructor(data: TimelineData, init: Partial<{ type: 'milestone' | 'phase'; project: string; phasePath: string; when: string }>, onCreated: (path: string, span: Span) => void) {
+  constructor(data: TimelineData, init: Partial<NewInit>, onCreated: (path: string, span: Span) => void) {
     super('', 'tl-new-modal');
-    let type: 'milestone' | 'phase' = init.type ?? 'milestone';
+    let type: NewKind = init.type ?? 'milestone';
     const heading = h('div', { class: 'modal-title' });
     const title = h('input', { type: 'text', class: 'text-input', placeholder: 'Name', 'aria-label': 'Name' });
     const listId = `tl-projects-${Date.now()}`;
     const project = h('input', { type: 'text', class: 'text-input', value: init.project ?? '', placeholder: 'Project (a note name)', list: listId, 'aria-label': 'Project' });
-    const projects = h('datalist', { id: listId }, ...data.lanes.filter((l) => l.key).map((l) => h('option', { value: l.name })));
+    const projects = h('datalist', { id: listId }, ...[...new Set(data.lanes.filter((l) => l.key).map((l) => l.name))].map((n) => h('option', { value: n })));
+    // Which timeline it goes in: that decides the folder the note is made in.
+    const timeline = h('select', { class: 'dropdown', 'aria-label': 'Timeline' }, ...data.timelines.map((t) => h('option', { value: t.key, selected: t.key === (init.timeline ?? null) }, t.name)));
+    if (init.timeline == null && data.timelines.length) {
+      const byProject = data.lanes.find((l) => l.key && l.name.toLowerCase() === (init.project ?? '').toLowerCase());
+      timeline.value = byProject?.timeline ?? data.timelines[0].key;
+    }
+    const timelineRow = h('label', { class: 'tl-form-row' }, h('span', null, 'Timeline'), timeline);
+    timelineRow.hidden = data.timelines.length < 2;
     const phase = h('select', { class: 'dropdown', 'aria-label': 'Phase' });
+    const gate = h('select', { class: 'dropdown', 'aria-label': 'Waits for' });
     const when = h('input', { type: 'text', class: 'text-input', value: init.when ?? '', placeholder: 'Leave empty, or 2027-Q2, 2027-06, 2027-06-17, 2027-06..2027-06-30', spellcheck: false, 'aria-label': 'When' });
     const until = h('input', { type: 'text', class: 'text-input', placeholder: 'Leave empty, or 2027-06, 2027-06-30', spellcheck: false, 'aria-label': 'To' });
     const whenLabel = h('span', null, 'When');
     const untilRow = h('label', { class: 'tl-form-row' }, h('span', null, 'To'), until);
     const preview = h('div', { class: 'tl-panel-note' });
     const phaseRow = h('label', { class: 'tl-form-row' }, h('span', null, 'Phase'), phase);
-    const fillPhases = () => {
+    const gateRow = h('label', { class: 'tl-form-row' }, h('span', null, 'Waits for'), gate);
+    const fillLists = () => {
       clear(phase);
+      clear(gate);
       phase.appendChild(h('option', { value: '' }, 'None'));
+      gate.appendChild(h('option', { value: '' }, 'Nothing'));
       const wanted = project.value.trim().toLowerCase();
+      const inTl = (i: TimelineItem) => data.timelines.length < 2 || i.timeline === timeline.value;
       for (const p of data.phases) {
-        if (wanted && p.project?.name.toLowerCase() !== wanted) continue;
+        if (!inTl(p) || (wanted && p.project?.name.toLowerCase() !== wanted)) continue;
         phase.appendChild(h('option', { value: p.path, selected: p.path === init.phasePath }, p.title));
+      }
+      for (const m of data.milestones) {
+        if (!inTl(m)) continue;
+        gate.appendChild(h('option', { value: m.path, selected: m.path === init.afterPath }, `${m.title} · ${formatSpan(m.span, true)}`));
       }
     };
     const readSpan = (): Span => {
       const from = parseSpanText(when.value);
-      if (type === 'milestone' || !until.value.trim() || from.invalid || from.kind === 'period') return from;
+      if (type !== 'phase' || !until.value.trim() || from.invalid || from.kind === 'period') return from;
       const to = parseSpanText(until.value);
       if (to.invalid || to.kind !== 'point' || !to.start) return to.invalid ? to : from;
       return from.start ? periodSpan(from.start, to.start) : to;
     };
     const update = () => {
-      heading.textContent = type === 'milestone' ? 'New milestone' : 'New phase';
+      heading.textContent = `New ${KIND_NAME[type]}`;
       phaseRow.hidden = type !== 'milestone';
+      gateRow.hidden = type !== 'deliverable';
       untilRow.hidden = type !== 'phase';
-      whenLabel.textContent = type === 'phase' ? 'From' : 'When';
+      whenLabel.textContent = type === 'phase' ? 'From' : type === 'deliverable' ? 'Due' : 'When';
       when.placeholder = type === 'phase' ? 'Leave empty, or 2027-03, 2027-03-15, 2027-Q2' : 'Leave empty, or 2027-Q2, 2027-06, 2027-06-17, 2027-06..2027-06-30';
       const s = readSpan();
       preview.textContent = s.invalid ? `Couldn't read "${s.invalid}".` : s.kind === 'none' ? 'No date yet. You can sharpen it later.' : formatSpan(s);
@@ -1104,7 +1455,10 @@ class NewItemModal extends Modal {
       if (span.invalid) return when.focus();
       this.close();
       try {
-        const file = await createItem({ type, title: name, project: project.value, phasePath: type === 'milestone' ? phase.value || null : null, span });
+        const file = await createItem({
+          type, title: name, project: project.value, span, timeline: data.timelines.length ? timeline.value : null,
+          phasePath: type === 'milestone' ? phase.value || null : null, afterPath: type === 'deliverable' ? gate.value || null : null,
+        }, data);
         onCreated(file.path, span);
       } catch (e) {
         notice(`Couldn't create it: ${e}`);
@@ -1118,15 +1472,23 @@ class NewItemModal extends Modal {
         }
       });
     }
-    project.addEventListener('input', fillPhases);
+    project.addEventListener('input', () => {
+      const lane = data.lanes.find((l) => l.key && l.name.toLowerCase() === project.value.trim().toLowerCase());
+      if (lane) timeline.value = lane.timeline;
+      fillLists();
+    });
+    timeline.addEventListener('change', fillLists);
     when.addEventListener('input', update);
     until.addEventListener('input', update);
+    const kinds: [NewKind, string][] = [['milestone', 'Milestone'], ['phase', 'Phase'], ['deliverable', 'Deliverable']];
     this.content.append(
       heading,
-      seg<'milestone' | 'phase'>([['milestone', 'Milestone'], ['phase', 'Phase']], type, (v) => { type = v; this.content.querySelectorAll('.tl-switch button').forEach((b, i) => b.classList.toggle('is-active', (i === 0) === (v === 'milestone'))); update(); }, 'Kind'),
+      seg<NewKind>(kinds, type, (v) => { type = v; this.content.querySelectorAll('.tl-switch button').forEach((b, i) => b.classList.toggle('is-active', kinds[i]?.[0] === v)); update(); }, 'Kind'),
       h('label', { class: 'tl-form-row' }, h('span', null, 'Name'), title),
+      timelineRow,
       h('label', { class: 'tl-form-row' }, h('span', null, 'Project'), project, projects),
       phaseRow,
+      gateRow,
       h('label', { class: 'tl-form-row' }, whenLabel, when),
       untilRow,
       preview,
@@ -1134,7 +1496,7 @@ class NewItemModal extends Modal {
         h('button', { class: 'btn', type: 'button', onclick: () => this.close() }, 'Cancel'),
         h('button', { class: 'btn mod-cta', type: 'button', onclick: () => void create() }, 'Create')),
     );
-    fillPhases();
+    fillLists();
     update();
     setTimeout(() => title.focus());
   }
@@ -1157,7 +1519,7 @@ function renderBlock(source: string, el: HTMLElement, sourcePath: string): void 
     const bullet = /^\s*[-*+]\s+(?:\[(.)\]\s+)?(.+?)\s*$/.exec(line);
     if (bullet && file) {
       const { span, rest } = splitLeadingDate(bullet[2]);
-      inline.push({ type: 'milestone', path: sourcePath, file, title: rest.replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, '$1'), span, dateKey: 'date', project: null, reached: bullet[1] != null && bullet[1] !== ' ', phasePath: null, tasksDone: 0, tasksTotal: 0, openTasks: [], baseline: null });
+      inline.push({ type: 'milestone', path: sourcePath, file, title: rest.replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, '$1'), timeline: '', span, dateKey: 'date', project: null, reached: bullet[1] != null && bullet[1] !== ' ', phasePath: null, doneWhen: [], needed: [], waiting: [], outs: [], tasksDone: 0, tasksTotal: 0, openTasks: [], baseline: null });
       continue;
     }
     const kv = /^\s*([A-Za-z]+)\s*:\s*(.+?)\s*$/.exec(line);
@@ -1176,8 +1538,8 @@ function renderBlock(source: string, el: HTMLElement, sourcePath: string): void 
     if (wanted.length) lanes = lanes.filter((l) => wanted.includes(l.name.toLowerCase()));
     else if (lanes.some((l) => l.path === sourcePath)) lanes = lanes.filter((l) => l.path === sourcePath);
     else if (self?.project) lanes = lanes.filter((l) => l.key === self.project!.key);
-    if (inline.length) lanes = [{ key: `inline:${sourcePath}`, name: file?.basename ?? 'This note', path: null, phases: [], milestones: inline, status: null, start: null, end: null }, ...(wanted.length || !inline.length ? lanes : [])];
-    const shown: TimelineData = { ...data, lanes, milestones: lanes.flatMap((l) => l.milestones), phases: lanes.flatMap((l) => l.phases) };
+    if (inline.length) lanes = [{ key: `inline:${sourcePath}`, name: file?.basename ?? 'This note', path: null, timeline: '', phases: [], milestones: inline, deliverables: [], status: null, start: null, end: null }, ...(wanted.length || !inline.length ? lanes : [])];
+    const shown: TimelineData = { ...data, lanes, milestones: lanes.flatMap((l) => l.milestones), phases: lanes.flatMap((l) => l.phases), deliverables: lanes.flatMap((l) => l.deliverables) };
     const months = Math.min(24, Math.max(1, Number(opts.months) || 12));
     const from = opts.from ? parseWhen(opts.from) : null;
     const start = from ? parts(from.from) : { y: Number(opts.year) || defaultYear(shown), m: 0 };
@@ -1220,6 +1582,7 @@ export function registerTimeline(): void {
   app.commands.add({ id: 'open-timeline', name: 'Timeline: Open timeline', icon: 'Milestone', run: () => void openTimeline() });
   app.commands.add({ id: 'new-milestone', name: 'Timeline: Create new milestone', run: async () => (await openTimeline()).newItem({ type: 'milestone' }) });
   app.commands.add({ id: 'new-phase', name: 'Timeline: Create new phase', run: async () => (await openTimeline()).newItem({ type: 'phase' }) });
+  app.commands.add({ id: 'new-deliverable', name: 'Timeline: Create new deliverable', run: async () => (await openTimeline()).newItem({ type: 'deliverable' }) });
   // Ctrl+Z on the timeline undoes the last change made there (typing in a field keeps its own undo).
   const onTimeline = () => {
     const view = app.workspace.activeLeaf?.view;

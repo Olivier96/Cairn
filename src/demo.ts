@@ -231,6 +231,59 @@ tags: [task]
 dateCreated: ${d(-1)}T18:00:00
 ---
 `,
+    'TaskNotes/Tasks/Compare the methods.md': `---
+title: Compare the methods
+status: in-progress
+priority: high
+scheduled: ${Y}-02-01
+due: ${Y}-04-20
+before: "[[Method chosen]]"
+tags: [task]
+dateCreated: ${d(-4)}T09:00:00
+---
+Needed to pass Method chosen: \`before: "[[Method chosen]]"\`.
+`,
+    'TaskNotes/Tasks/Meet my supervisor.md': `---
+title: Meet my supervisor
+status: open
+priority: normal
+due: ${Y}-04-28
+before: "[[Method chosen]]"
+tags: [task]
+dateCreated: ${d(-4)}T09:30:00
+---
+`,
+    'TaskNotes/Tasks/Run the first experiment.md': `---
+title: Run the first experiment
+status: open
+priority: normal
+scheduled: ${Y}-05-05
+due: ${Y}-06-10
+after: "[[Method chosen]]"
+tags: [task]
+dateCreated: ${d(-4)}T10:00:00
+---
+Waits for Method chosen: \`after: "[[Method chosen]]"\`. You can still start it; Cairn asks first.
+`,
+    'TaskNotes/Tasks/Write the style guide.md': `---
+title: Write the style guide
+status: open
+priority: normal
+due: ${Y}-03-12
+before: "[[Design freeze]]"
+tags: [task]
+dateCreated: ${d(-6)}T09:00:00
+---
+`,
+    'TaskNotes/Tasks/Invite beta testers.md': `---
+title: Invite beta testers
+status: open
+priority: normal
+after: "[[Design freeze]]"
+tags: [task]
+dateCreated: ${d(-6)}T09:10:00
+---
+`,
     'TaskNotes/Tasks/Book dentist.md': `---
 title: Book dentist
 status: done
@@ -260,7 +313,7 @@ year: ${Y}
 - [ ] ${Y}-09 Conference talk
 \`\`\`
 `,
-    'Plan/Website design.md': `---
+    'Work/Website design.md': `---
 tags: [phase]
 project: "[[Website relaunch]]"
 start: ${Y}-01
@@ -277,7 +330,7 @@ The bullets under Track are the steps of this phase. Start one with a date to pl
 - [ ] Visual design round
 - [ ] [[Design freeze]]
 `,
-    'Plan/Website build.md': `---
+    'Work/Website build.md': `---
 tags: [phase]
 project: "[[Website relaunch]]"
 after: "[[Website design]]"
@@ -293,7 +346,7 @@ This phase waits for Website design: \`after: "[[Website design]]"\`. If the des
 - [ ] [[Beta launch]]
 - [ ] Performance pass
 `,
-    'Plan/Website launch.md': `---
+    'Work/Website launch.md': `---
 tags: [phase]
 project: "[[Website relaunch]]"
 date: ${Y}-Q3
@@ -304,21 +357,104 @@ date: ${Y}-Q3
 - [ ] Launch campaign
 - [ ] [[Public launch]]
 `,
-    'Plan/Plan approved.md': `---
+    'Work/Plan approved.md': `---
 tags: [milestone]
 project: "[[Website relaunch]]"
 date: ${d(-5)}
-status: reached
+status: passed
 ---
 `,
-    'Plan/Design freeze.md': `---
+    'Work/Launch report.md': `---
+tags: [deliverable]
+project: "[[Website relaunch]]"
+due: ${Y}-10-15
+status: planned
+kind: report
+for: Leadership team
+after: "[[Public launch]]"
+---
+A deliverable is something you hand over on a date. It blocks nothing, but it can wait for a milestone: this one waits for the public launch.
+`,
+    'Work/Beta test plan.md': `---
+tags: [deliverable]
+project: "[[Website relaunch]]"
+due: ${Y}-05-20
+status: drafting
+kind: plan
+for: QA team
+---
+`,
+    'Study/Read up.md': `---
+tags: [phase]
+project: "[[Thesis]]"
+start: ${Y}-01
+end: "[[Method chosen]]"
+---
+Every top-level folder is a timeline of its own, with its own colour. This one is Study.
+
+## Track
+
+- [x] Shortlist the key papers
+- [ ] Compare the methods
+`,
+    'Study/Method chosen.md': `---
+tags: [milestone]
+project: "[[Thesis]]"
+date: ${Y}-04-30
+---
+## Done when
+
+- One method picked, with the reasons written down
+- Agreed with my supervisor
+`,
+    'Study/Experiments.md': `---
+tags: [phase]
+project: "[[Thesis]]"
+after: "[[Method chosen]]"
+end: ${Y}-10
+---
+## Track
+
+- [ ] First runs
+- [ ] Full runs
+`,
+    'Study/Conference abstract.md': `---
+tags: [deliverable]
+project: "[[Thesis]]"
+due: ${Y}-06-15
+status: planned
+kind: abstract
+for: Summer conference
+after: "[[Method chosen]]"
+---
+`,
+    'Study/Progress report.md': `---
+tags: [deliverable]
+project: "[[Thesis]]"
+due: ${Y}-09
+status: planned
+kind: report
+for: Supervisory committee
+---
+`,
+    'Study/Thesis.md': `---
+status: on track
+---
+# Thesis
+`,
+    'Work/Design freeze.md': `---
 tags: [milestone]
 project: "[[Website relaunch]]"
 date: ${Y}-03-19
 ---
-No more layout changes after this day.
+No more layout changes after this day. A milestone is a gate: you mark it as passed yourself, once what's below is true.
+
+## Done when
+
+- Every key page has a signed-off design
+- The style guide is in the repository
 `,
-    'Plan/Beta launch.md': `---
+    'Work/Beta launch.md': `---
 tags: [milestone]
 project: "[[Website relaunch]]"
 date: ${Y}-06
@@ -326,9 +462,14 @@ baseline: ${Y}-04
 ---
 Sometime in June. Pick the day once the build is on track.
 
+## Done when
+
+- Fifty testers have signed in
+- No open bugs marked critical
+
 It was first planned for April (\`baseline\`), so the timeline shows it slipped two months. Cairn writes the baseline itself the first time a date moves.
 `,
-    'Plan/Launch campaign.md': `---
+    'Work/Launch campaign.md': `---
 tags: [phase]
 project: "[[Website relaunch]]"
 start: ${Y}-08
@@ -336,19 +477,19 @@ end: ${Y}-08-31
 ---
 Starts somewhere in August and runs to the end of the month.
 `,
-    'Plan/Public launch.md': `---
+    'Work/Public launch.md': `---
 tags: [milestone]
 project: "[[Website relaunch]]"
 date: ${Y}-Q3
 ---
 `,
-    'Plan/Retrospective.md': `---
+    'Work/Retrospective.md': `---
 tags: [milestone]
 project: "[[Website relaunch]]"
 ---
 No date yet.
 `,
-    'Plan/Raised beds.md': `---
+    'Home/Raised beds.md': `---
 tags: [phase]
 project: "[[Garden plan]]"
 start: ${Y}-03
@@ -360,26 +501,26 @@ end: ${Y}-04
 - [ ] ${Y}-03-27 Build weekend
 - [ ] Fill with soil
 `,
-    'Plan/Planting season.md': `---
+    'Home/Planting season.md': `---
 tags: [phase]
 project: "[[Garden plan]]"
 start: ${Y}-04-15
 end: ${Y}-06
 ---
 `,
-    'Plan/Seeds ordered.md': `---
+    'Home/Seeds ordered.md': `---
 tags: [milestone]
 project: "[[Garden plan]]"
 date: ${Y}-02-12
 ---
 `,
-    'Plan/First harvest.md': `---
+    'Home/First harvest.md': `---
 tags: [milestone]
 project: "[[Garden plan]]"
 date: ${Y}-Q3
 ---
 `,
-    'Plan/Summer party.md': `---
+    'Home/Summer party.md': `---
 tags: [milestone]
 project: "[[Garden plan]]"
 ---

@@ -3,9 +3,9 @@ import { h } from '../ui/dom';
 import { Modal, notice } from '../ui/modal';
 import { printElement } from './export';
 import type { Lane, TimelineData, TimelineItem } from './timeline-data';
-import { PROJECT_STATUS_LABEL, slipOf } from './timeline-data';
+import { DELIVERABLE_LABEL, PROJECT_STATUS_LABEL, slipOf } from './timeline-data';
 import { Span, dayNum, formatSpan, parts, todayNum } from './timeline-dates';
-import { PHASE_STATE_LABEL, ViewWindow, isOverdue, milestoneRel, nextUp, phaseRel, phaseState, projectHealth, projectRange, rangeText, slipWords, wasLabel } from './timeline-render';
+import { PHASE_STATE_LABEL, ViewWindow, isOverdue, itemRel, milestoneRel, nextUp, phaseRel, phaseState, projectHealth, projectRange, rangeText, slipWords, wasLabel } from './timeline-render';
 
 /*
  * A picture of the timeline for status meetings: the lanes view drawn as a plain SVG in
@@ -33,6 +33,7 @@ const MARGIN = 36;
 const HEAD = 32;
 const PHASE_ROW = 38;
 const MS_ROW = 30;
+const OUT_ROW = 26;
 const AXIS = 46;
 
 // ------------------------------------------------------------------ colours and text
@@ -240,7 +241,8 @@ function drawLane(c: Ctx, lane: Lane): LaneDrawing {
   const inWin = (s: Span) => s.kind !== 'none' && s.to >= c.win.start && s.from <= c.win.end;
   const phases = lane.phases.filter((ph) => inWin(ph.span));
   const ms = lane.milestones.filter((m) => inWin(m.span));
-  const undated: TimelineItem[] = [...lane.phases, ...lane.milestones].filter((i) => i.span.kind === 'none');
+  const outs = lane.deliverables.filter((d) => inWin(d.span));
+  const undated: TimelineItem[] = [...lane.phases, ...lane.milestones, ...lane.deliverables].filter((i) => i.span.kind === 'none');
   const placed = new Map<string, Placed>();
   const out: string[] = [];
 
@@ -259,7 +261,7 @@ function drawLane(c: Ctx, lane: Lane): LaneDrawing {
     hx += textWidth(rangeText(range), 12) + 10;
   }
   const reached = lane.milestones.filter((m) => m.reached).length;
-  out.push(text(hx, 19, [{ text: `${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'}${reached ? ` · ${reached} reached` : ''}`, size: 12 }], p.faint));
+  out.push(text(hx, 19, [{ text: `${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'}${reached ? ` · ${reached} passed` : ''}${lane.deliverables.length ? ` · ${lane.deliverables.length} deliverable${lane.deliverables.length === 1 ? '' : 's'}` : ''}`, size: 12 }], p.faint));
 
   // Phases: bars, stacked when they overlap.
   const next = nextUp(lane.milestones, c.today);
@@ -363,6 +365,36 @@ function drawLane(c: Ctx, lane: Lane): LaneDrawing {
     anchors.set(m.path, { x: isDay ? x(m.span.from + 0.5) : Math.min(W, x(m.span.to + 1)), top });
   }
 
+  // Deliverables: a sheet of paper on the day it's due, dashed while it waits for a milestone.
+  const msH = phaseH + msRows.length * MS_ROW;
+  const outRows: number[] = [];
+  for (const d of outs) {
+    const due = d.span.kind === 'period' && d.span.end ? d.span.end : d.span.start!;
+    const cx = x(due.precision === 'day' ? due.from + 0.5 : (due.from + due.to + 1) / 2);
+    const runs: Run[] = [
+      { text: d.title, weight: 600 },
+      { text: formatSpan({ ...d.span, kind: 'point', start: due, end: null }, true), fill: p.muted, gap: 8 },
+      { text: DELIVERABLE_LABEL[d.status], size: 11.5, fill: d.status === 'accepted' ? p.accentStrong : p.faint, gap: 8 },
+    ];
+    const tw = runsWidth(runs);
+    let occStart = cx - 6;
+    let occEnd = cx + 12 + tw;
+    const flipped = occEnd > W && cx - 12 - tw >= c.x0;
+    if (flipped) {
+      occStart = cx - 12 - tw;
+      occEnd = cx + 6;
+    }
+    let r = outRows.findIndex((end) => end <= occStart - 4);
+    if (r < 0) r = outRows.push(0) - 1;
+    outRows[r] = occEnd;
+    const top = HEAD + msH + r * OUT_ROW;
+    const done = d.status === 'accepted';
+    const stroke = d.waiting ? p.muted : done ? p.accent : p.text;
+    out.push(`<path d="M${n(cx - 5)} ${n(top + 4)}h7l3 3v11h-10z" fill="${done ? mix(p.accent, 0.3, p.bg) : p.bg}" stroke="${stroke}" stroke-width="1.4" stroke-linejoin="round"${d.waiting ? ' stroke-dasharray="2 2"' : ''}/>`);
+    out.push(text(flipped ? occStart : cx + 10, top + 15.5, runs, d.status === 'accepted' ? p.muted : p.text));
+    placed.set(d.path, { x1: cx - 5, x2: cx + 5, y: top + 11 });
+  }
+
   // A phase that ends at a milestone: a dotted line down from the end of its bar.
   for (const ph of phases) {
     const top = bars.get(ph.path);
@@ -371,8 +403,8 @@ function drawLane(c: Ctx, lane: Lane): LaneDrawing {
     out.unshift(`<line x1="${n(a.x)}" y1="${n(top + 26)}" x2="${n(a.x)}" y2="${n(a.top + 6)}" stroke="${p.accent}" stroke-width="1.5" stroke-dasharray="1.5 3" stroke-linecap="round"/>`);
   }
 
-  let height = HEAD + Math.max(phaseH + msRows.length * MS_ROW, phases.length || ms.length ? 0 : 26);
-  if (!phases.length && !ms.length) out.push(text(c.x0, HEAD + 16, [{ text: undated.length ? 'Nothing dated in this period yet.' : 'Nothing planned in this period.', size: 12 }], p.faint));
+  let height = HEAD + Math.max(msH + outRows.length * OUT_ROW, phases.length || ms.length || outs.length ? 0 : 26);
+  if (!phases.length && !ms.length && !outs.length) out.push(text(c.x0, HEAD + 16, [{ text: undated.length ? 'Nothing dated in this period yet.' : 'Nothing planned in this period.', size: 12 }], p.faint));
   if (undated.length) {
     const lead = 'No date yet: ';
     const names = fit(undated.map((i) => i.title).join(', '), c.x1 - c.x0 - textWidth(lead, 12, 600), 12);
@@ -419,11 +451,12 @@ function legend(c: Ctx, y: number): { svg: string; height: number } {
   const items: [string, (x: number, cy: number) => string, number][] = [
     ['Milestone on a set day', (x, cy) => diamond(x + 7, cy, p.bg, p.text), 14],
     ['Sometime in…', (x, cy) => `<rect x="${n(x)}" y="${n(cy - 7)}" width="28" height="14" rx="7" fill="${mix(p.muted, 0.16, p.bg)}" fill-opacity="0.5" stroke="${p.muted}" stroke-dasharray="4 3"/>`, 28],
-    ['Reached', (x, cy) => diamond(x + 7, cy, p.accent, p.accent), 14],
+    ['Passed', (x, cy) => diamond(x + 7, cy, p.accent, p.accent), 14],
     ['Late', (x, cy) => diamond(x + 7, cy, p.bg, p.danger), 14],
     ['Phase', (x, cy) => `<rect x="${n(x)}" y="${n(cy - 7)}" width="30" height="14" rx="4" fill="${p.fill}" stroke="${p.borderStrong}"/>`, 30],
     ['In progress', (x, cy) => `<rect x="${n(x)}" y="${n(cy - 7)}" width="30" height="14" rx="4" fill="${p.fill}" stroke="${p.accent}" stroke-width="1.5"/>`, 30],
     ['Steps', (x, cy) => `<circle cx="${n(x + 5)}" cy="${n(cy)}" r="3.5" fill="${p.accent}" stroke="${p.accent}" stroke-width="2"/><circle cx="${n(x + 17)}" cy="${n(cy)}" r="3.5" fill="${p.bg}" stroke="${p.muted}" stroke-width="2"/>`, 22],
+    ['Deliverable', (x, cy) => `<path d="M${n(x)} ${n(cy - 7)}h7l3 3v11h-10z" fill="${p.bg}" stroke="${p.text}" stroke-width="1.4" stroke-linejoin="round"/>`, 10],
     ['Waits for', (x, cy) => `<path d="M${n(x)},${n(cy)} H${n(x + 22)}" stroke="${p.muted}" stroke-width="1.5" marker-end="url(#tlx-arrow)"/>`, 24],
     ['First planned date', (x, cy) => text(x, cy + 4, [{ text: 'was Mar', size: 11.5, strike: true }], p.warning), textWidth('was Mar', 11.5)],
     ['Status worked out by Cairn', (x, cy) => `<rect x="${n(x)}" y="${n(cy - 8)}" width="26" height="16" rx="8" fill="${p.bg}" stroke="${p.muted}" stroke-dasharray="3 2"/>`, 26],
@@ -594,7 +627,7 @@ function summaryTable(lanes: Lane[], today: number): HTMLElement {
     const current = lane.phases.filter((p) => phaseState(p, today) === 'current');
     const next = nextUp(lane.milestones, today);
     const attention: string[] = [
-      ...health.late.map((i) => `${i.title}: ${i.type === 'milestone' ? milestoneRel(i, today) : phaseRel(i, today)}`),
+      ...health.late.map((i) => `${i.title}: ${itemRel(i, today)}`),
       ...health.slipped.filter((i) => !health.late.includes(i)).map((i) => {
         const s = slipOf(i)!;
         return `${i.title}: ${slipWords(s)} than first planned (${wasLabel(i)})`;
@@ -606,7 +639,7 @@ function summaryTable(lanes: Lane[], today: number): HTMLElement {
       h('td', null, st && lane.key ? h('span', { class: `tl-sum-status is-${st}${lane.status ? '' : ' is-auto'}` }, PROJECT_STATUS_LABEL[st]) : '–'),
       h('td', null, range ? rangeText(range) : '–'),
       h('td', null,
-        h('div', null, `${reached} of ${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} reached`),
+        h('div', null, `${reached} of ${lane.milestones.length} milestone${lane.milestones.length === 1 ? '' : 's'} passed`),
         current.length ? h('div', { class: 'tl-sum-sub' }, `${PHASE_STATE_LABEL.current}: ${current.map((p) => p.title).join(', ')}`) : null),
       h('td', null, next ? h('div', null, h('b', null, next.title), h('div', { class: 'tl-sum-sub' }, `${formatSpan(next.span, true)} · ${milestoneRel(next, today)}${next.tasksTotal ? ` · ${next.tasksDone} of ${next.tasksTotal} tasks done` : ''}`)) : '–'),
       h('td', null, attention.length ? h('ul', null, ...attention.map((a) => h('li', null, a))) : h('span', { class: 'tl-sum-ok' }, 'Nothing late or slipped')));
@@ -635,7 +668,7 @@ export async function exportTimelinePdf(data: TimelineData, spec: PdfSpec): Prom
     root.append(page);
   }
   if (spec.summary) {
-    const lanes = data.lanes.filter((l) => !spec.hidden.has(l.key) && (l.key || l.milestones.length || l.phases.length));
+    const lanes = data.lanes.filter((l) => !spec.hidden.has(l.key) && (l.key || l.milestones.length || l.phases.length || l.deliverables.length));
     root.append(h('section', { class: 'tl-print-summary' }, h('h2', null, 'Where each project stands'), summaryTable(lanes, todayNum())));
   }
   await printElement(root, { name: fileName(spec.title), pageSize: spec.pageSize, landscape: spec.landscape, margin: `${PRINT_MARGIN_MM}mm` });
