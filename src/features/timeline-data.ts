@@ -29,13 +29,15 @@ export interface TimelineSettings {
   folder: string;
   /** The colour of each timeline, by its key (lower case name). */
   colors: Record<string, string>;
+  /** Timelines made with "New timeline": their folders count as timelines even while they're still empty. */
+  timelines: string[];
 }
 
-export const DEFAULT_TIMELINE: TimelineSettings = { milestoneTag: 'milestone', phaseTag: 'phase', deliverableTag: 'deliverable', folder: 'Milestones', colors: {} };
+export const DEFAULT_TIMELINE: TimelineSettings = { milestoneTag: 'milestone', phaseTag: 'phase', deliverableTag: 'deliverable', folder: 'Milestones', colors: {}, timelines: [] };
 
 export function timelineSettings(): TimelineSettings {
   const own = (app.settings as unknown as { timeline?: Partial<TimelineSettings> }).timeline ?? {};
-  return { ...DEFAULT_TIMELINE, ...own, colors: { ...(own.colors ?? {}) } };
+  return { ...DEFAULT_TIMELINE, ...own, colors: { ...(own.colors ?? {}) }, timelines: Array.isArray(own.timelines) ? own.timelines.filter((t) => typeof t === 'string' && t) : [] };
 }
 
 /** The colours timelines get, in order. Teal and amber are left out: they already mean "accent" and "warning". */
@@ -673,6 +675,9 @@ export function collectTimeline(): TimelineData {
   const laneStart = (l: Lane) => Math.min(...l.phases.map((p) => first(p.span)), ...l.milestones.map((m) => first(m.span)), ...l.deliverables.map((d) => first(d.span)), Infinity);
   list.sort((a, b) => Number(a.key === '') - Number(b.key === '') || laneStart(a) - laneStart(b) || a.name.localeCompare(b.name));
 
+  // Timelines made in Cairn count while they're still empty, as long as their folder is there.
+  for (const name of cfg.timelines) if (app.vault.isFolder(name) && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+
   // Timelines: by name, notes at the top of the vault last. Each gets the next colour unless you picked one.
   const keys = [...names.keys()].sort((a, b) => Number(a === '') - Number(b === '') || names.get(a)!.localeCompare(names.get(b)!));
   const timelines: Timeline[] = keys.map((key, i) => ({
@@ -1007,6 +1012,60 @@ export async function setTimelineColor(key: string, hex: string | null): Promise
   s.timeline = { ...s.timeline, colors };
   await saveSettings(app.vault, app.settings);
   app.emit('settings-changed');
+}
+
+/** What's wrong with a name for a new timeline, or null when it's fine. */
+export function timelineNameProblem(data: TimelineData, raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return 'Give it a name.';
+  if (/[\\/:*?"<>|#^[\]]/.test(name) || name.startsWith('.')) return 'The name becomes a folder, so leave out / \\ : * ? " < > | # ^ [ ] and don\'t start it with a dot.';
+  const same = data.timelines.find((t) => t.key === name.toLowerCase());
+  if (same) return `There's already a timeline called ${same.name}.`;
+  const templates = (app.settings.templates?.folder ?? '').replace(/^\/|\/$/g, '');
+  if (templates && templates.toLowerCase() === name.toLowerCase()) return 'That\'s your templates folder: notes in it never show on the timeline.';
+  return null;
+}
+
+/**
+ * A new timeline: a folder at the top of the vault (made if it isn't there yet), remembered in Cairn's own settings
+ * so it shows while it's still empty. Returns its key.
+ */
+export async function createTimeline(raw: string, data: TimelineData): Promise<string> {
+  const name = raw.trim();
+  const existing = [...app.vault.folders].find((f) => !f.includes('/') && f.toLowerCase() === name.toLowerCase());
+  const folder = existing ?? name;
+  const key = folder.toLowerCase();
+  if (!existing) await app.vault.createFolder(folder);
+  const s = app.settings as unknown as { timeline: Partial<TimelineSettings> };
+  const list = (s.timeline.timelines ?? []).filter((t) => t.toLowerCase() !== key);
+  // Colours go by name order, so a new name in between would shift the others: keep theirs as they are,
+  // and give the new one the first colour no other timeline has.
+  const colors = { ...(s.timeline.colors ?? {}) };
+  for (const t of data.timelines) if (!colors[t.key]) colors[t.key] = t.color;
+  const taken = new Set(data.timelines.map((t) => colors[t.key].toLowerCase()));
+  colors[key] = (TIMELINE_PALETTE.find((c) => !taken.has(c.hex.toLowerCase())) ?? TIMELINE_PALETTE[data.timelines.length % TIMELINE_PALETTE.length]).hex;
+  s.timeline = { ...s.timeline, timelines: [...list, folder], colors };
+  await saveSettings(app.vault, app.settings);
+  app.emit('settings-changed');
+  return folder.toLowerCase();
+}
+
+/** Forget a timeline made in Cairn that has nothing on it, and remove its folder if that's still empty. */
+export async function removeEmptyTimeline(tl: Timeline): Promise<void> {
+  const s = app.settings as unknown as { timeline: Partial<TimelineSettings> };
+  const colors = { ...(s.timeline.colors ?? {}) };
+  delete colors[tl.key];
+  s.timeline = { ...s.timeline, timelines: (s.timeline.timelines ?? []).filter((t) => t.toLowerCase() !== tl.key), colors };
+  const folder = tl.folder;
+  const empty = !!folder && ![...app.vault.files.keys()].some((p) => p.startsWith(`${folder}/`)) && ![...app.vault.folders].some((f) => f.startsWith(`${folder}/`));
+  if (empty) await app.vault.delete(folder!);
+  await saveSettings(app.vault, app.settings);
+  app.emit('settings-changed');
+}
+
+/** Whether a timeline was made in Cairn (and so can be removed while it's empty). */
+export function madeInCairn(key: string): boolean {
+  return timelineSettings().timelines.some((t) => t.toLowerCase() === key);
 }
 
 /** Tick or untick one bullet in a phase note. */

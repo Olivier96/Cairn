@@ -49,7 +49,7 @@ export interface Settings {
   dailyNotes: { folder: string; format: string; template: string };
   templates: { folder: string; dateFormat: string; timeFormat: string };
   /** Timeline: which tags mark milestone and phase notes, and where new ones go. */
-  timeline: { milestoneTag: string; phaseTag: string; deliverableTag?: string; folder: string; colors?: Record<string, string> };
+  timeline: { milestoneTag: string; phaseTag: string; deliverableTag?: string; folder: string; colors?: Record<string, string>; timelines?: string[] };
   graph: GraphSettings;
 }
 
@@ -93,7 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enabledSnippets: null,
   dailyNotes: { folder: '', format: 'YYYY-MM-DD', template: '' },
   templates: { folder: '', dateFormat: 'YYYY-MM-DD', timeFormat: 'HH:mm' },
-  timeline: { milestoneTag: 'milestone', phaseTag: 'phase', deliverableTag: 'deliverable', folder: 'Milestones', colors: {} },
+  timeline: { milestoneTag: 'milestone', phaseTag: 'phase', deliverableTag: 'deliverable', folder: 'Milestones', colors: {}, timelines: [] },
   graph: { ...DEFAULT_GRAPH },
 };
 

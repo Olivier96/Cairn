@@ -6,7 +6,7 @@ import { Menu, showMenu, MenuEntry } from '../ui/menu';
 import { confirm, Modal, notice } from '../ui/modal';
 import { Leaf, View, ViewState } from '../ui/workspace';
 import { QuickAddModal } from './tasks-view';
-import { addDoneWhen, addStep, collectTimeline, createItem, Deliverable, DELIVERABLE_LABEL, DELIVERABLE_STEPS, DeliverableStatus, gateTask, GateTask, keepAfter, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, PROJECT_STATUS_LABEL, ProjectStatus, pushPhase, recordBaselines, setAfter, setBaseline, setDeliverableAfter, setDeliverableStatus, setProjectDates, setProjectStatus, setReached, setTaskGate, settleAfter, setTimelineColor, slipOf, Timeline, TIMELINE_PALETTE, timelineByKey, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor } from './timeline-data';
+import { addDoneWhen, addStep, collectTimeline, createItem, Deliverable, DELIVERABLE_LABEL, DELIVERABLE_STEPS, DeliverableStatus, gateTask, GateTask, keepAfter, Lane, limitOf, linkPhaseEnd, Milestone, moveItem, Phase, PROJECT_STATUS_LABEL, ProjectStatus, pushPhase, recordBaselines, setAfter, setBaseline, setDeliverableAfter, setDeliverableStatus, setProjectDates, setProjectStatus, setReached, setTaskGate, settleAfter, setTimelineColor, slipOf, Timeline, TIMELINE_PALETTE, timelineByKey, TimelineData, TimelineItem, toggleStep, unlinkPhaseEnd, waitsFor, createTimeline, madeInCairn, removeEmptyTimeline, timelineNameProblem } from './timeline-data';
 import { NO_SPAN, Precision, Span, When, dayNum, formatSpan, formatWhen, parseSpanText, parseWhen, parts, periodSpan, pointSpan, shiftSpan, spanToString, splitLeadingDate, todayNum, whenToString, windowOf, withPrecision } from './timeline-dates';
 import { AgendaKind, deliverableRel, docGlyph, isOverdue, itemRel, makeWindow, milestoneRel, nextUp, PHASE_STATE_LABEL, phaseRel, phaseState, planSharpness, projectHealth, projectRange, rangeText, renderAgenda, renderLanes, slipWords, stage, statusPill, taskRelText, ViewWindow } from './timeline-render';
 import { renderFeed } from './timeline-feed';
@@ -555,6 +555,8 @@ export class TimelineView extends View {
         { title: 'New milestone', icon: 'Milestone', onClick: () => this.newItem({ type: 'milestone' }) },
         { title: 'New phase', icon: 'Rows3', onClick: () => this.newItem({ type: 'phase' }) },
         { title: 'New deliverable', icon: 'FileCheck2', onClick: () => this.newItem({ type: 'deliverable' }) },
+        'separator',
+        { title: 'New timeline…', icon: 'FolderPlus', onClick: () => this.newTimeline() },
       ]);
     const lanesMenu = (e: MouseEvent) => {
       const entries: MenuEntry[] = scoped.lanes.map((l) => ({
@@ -664,6 +666,7 @@ export class TimelineView extends View {
       };
       group.appendChild(tab(null, 'All', tls.map((t) => t.color), 'Every timeline, stacked'));
       for (const t of tls) group.appendChild(tab(t.key, t.name, [t.color], `${t.name}${t.folder ? ` (the ${t.folder} folder)` : t.key ? ' (notes with this timeline)' : ' (notes at the top of the vault)'}. Right-click to change its colour.`));
+      group.appendChild(h('button', { type: 'button', class: 'tl-tl-add', title: 'New timeline', 'aria-label': 'New timeline', onclick: () => this.newTimeline() }, icon('Plus', 14)));
       this.tabs.appendChild(group);
     }
     // How much is waiting for a milestone that isn't passed yet.
@@ -724,7 +727,25 @@ export class TimelineView extends View {
       ...TIMELINE_PALETTE.map((c) => ({ title: c.name, checked: tl.color.toLowerCase() === c.hex.toLowerCase(), onClick: () => void setTimelineColor(key, c.hex) })),
       'separator',
       { title: 'Automatic', checked: !own, onClick: () => void setTimelineColor(key, null) },
+      ...(madeInCairn(key) && !tl.lanes.length ? ['separator' as const, { title: 'Remove this timeline', icon: 'Trash2', danger: true, onClick: () => void this.removeTimeline(tl) }] : []),
     ]);
+  }
+
+  /** "New timeline": a name, then a folder at the top of the vault, and its tab opens. */
+  newTimeline(): void {
+    new NewTimelineModal(this.data, async (name) => {
+      const key = await createTimeline(name, this.data);
+      this.data = collectTimeline();
+      this.setTimeline(key);
+      notice(`New timeline: ${timelineByKey(this.data, key)?.name ?? name}. Add its first milestone, phase or deliverable.`);
+    }).open();
+  }
+
+  /** Forget an empty timeline made in Cairn (and its folder, if nothing was put in it). */
+  private async removeTimeline(tl: Timeline): Promise<void> {
+    await removeEmptyTimeline(tl);
+    this.data = collectTimeline();
+    this.setTimeline(this.timeline === tl.key ? null : this.timeline);
   }
 
   private renderMain(): void {
@@ -749,6 +770,22 @@ export class TimelineView extends View {
     if (tl) this.content.style.setProperty('--tl-hue', tl.color);
     else this.content.style.removeProperty('--tl-hue');
     const data = this.scoped;
+    if (tl && !data.milestones.length && !data.phases.length && !data.deliverables.length) {
+      // A timeline with nothing on it yet, most likely just made.
+      clear(this.content);
+      this.content.appendChild(
+        h('div', { class: 'tl-empty' },
+          h('div', { class: 'tl-empty-title' }, `Nothing on ${tl.name} yet`),
+          h('p', null, tl.folder
+            ? `Add its first milestone, phase or deliverable. They're saved in the ${tl.folder} folder, and anything tagged #milestone, #phase or #deliverable that you put in that folder shows up here.`
+            : `Add its first milestone, phase or deliverable. They get timeline: ${tl.name} in their properties.`),
+          h('div', { class: 'tl-empty-actions' },
+            h('button', { class: 'btn mod-cta', type: 'button', onclick: () => this.newItem({ type: 'milestone' }) }, icon('Plus', 14), 'New milestone'),
+            h('button', { class: 'btn', type: 'button', onclick: () => this.newItem({ type: 'phase' }) }, 'New phase'),
+            h('button', { class: 'btn', type: 'button', onclick: () => this.newItem({ type: 'deliverable' }) }, 'New deliverable'))),
+      );
+      return;
+    }
     if (!this.data.milestones.length && !this.data.phases.length && !this.data.deliverables.length) {
       clear(this.content);
       this.content.appendChild(
@@ -1502,6 +1539,59 @@ class NewItemModal extends Modal {
   }
 }
 
+/** Name a new timeline. It becomes a folder at the top of the vault. */
+class NewTimelineModal extends Modal {
+  constructor(data: TimelineData, onCreate: (name: string) => Promise<void>) {
+    super('New timeline', 'tl-new-modal tl-new-timeline');
+    const name = h('input', { type: 'text', class: 'text-input', placeholder: 'e.g. Study, Home, Work', 'aria-label': 'Name', spellcheck: false });
+    const note = h('div', { class: 'tl-panel-note' });
+    const ok = h('button', { class: 'btn mod-cta', type: 'button' }, 'Create') as HTMLButtonElement;
+    let busy = false;
+    const update = () => {
+      const v = name.value.trim();
+      const problem = v ? timelineNameProblem(data, v) : null;
+      const there = v && !problem ? [...app.vault.folders].find((f) => !f.includes('/') && f.toLowerCase() === v.toLowerCase()) : null;
+      note.classList.toggle('is-warning', !!problem);
+      note.textContent = problem
+        ?? (there ? `The ${there} folder is already there: it becomes this timeline, and what's in it tagged #milestone, #phase or #deliverable shows up on it.`
+          : v ? `Makes a folder called ${v} at the top of your vault. Everything you plan on this timeline is saved there, and gets its own colour.`
+            : 'A timeline is a folder at the top of your vault. Everything you plan on it is saved there, and gets its own colour.');
+      ok.disabled = !v || !!problem || busy;
+    };
+    const create = async () => {
+      if (ok.disabled) return;
+      busy = true;
+      update();
+      try {
+        await onCreate(name.value.trim());
+        this.close();
+      } catch (e) {
+        busy = false;
+        update();
+        note.classList.add('is-warning');
+        note.textContent = `Couldn't make it: ${e instanceof Error ? e.message : String(e)}`;
+      }
+    };
+    ok.addEventListener('click', () => void create());
+    name.addEventListener('input', update);
+    name.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void create();
+      }
+    });
+    this.content.append(
+      h('label', { class: 'tl-form-row' }, h('span', null, 'Name'), name),
+      note,
+      h('div', { class: 'modal-buttons' },
+        h('button', { class: 'btn', type: 'button', onclick: () => this.close() }, 'Cancel'),
+        ok),
+    );
+    update();
+    setTimeout(() => name.focus());
+  }
+}
+
 // ------------------------------------------------------------------ ```timeline blocks in notes
 
 /**
@@ -1583,6 +1673,7 @@ export function registerTimeline(): void {
   app.commands.add({ id: 'new-milestone', name: 'Timeline: Create new milestone', run: async () => (await openTimeline()).newItem({ type: 'milestone' }) });
   app.commands.add({ id: 'new-phase', name: 'Timeline: Create new phase', run: async () => (await openTimeline()).newItem({ type: 'phase' }) });
   app.commands.add({ id: 'new-deliverable', name: 'Timeline: Create new deliverable', run: async () => (await openTimeline()).newItem({ type: 'deliverable' }) });
+  app.commands.add({ id: 'new-timeline', name: 'Timeline: Create new timeline', run: async () => (await openTimeline()).newTimeline() });
   // Ctrl+Z on the timeline undoes the last change made there (typing in a field keeps its own undo).
   const onTimeline = () => {
     const view = app.workspace.activeLeaf?.view;

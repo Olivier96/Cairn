@@ -175,6 +175,57 @@ module.exports = async (t) => {
   t.check('a timeline\'s colour can be changed in the settings', hue === '#1fa8c4', hue);
   t.check('nothing was written to .obsidian', !(await page.evaluate(() => window.cairn.vault.getFiles?.().some((f) => f.path.startsWith('.obsidian/') && f.stat?.mtime > Date.now() - 600000)) ?? false));
 
+  // ---------------------------------------------------------------- a new timeline, made from the timeline
+  await page.locator(`${view} .tl-toolbar button`, { hasText: 'New' }).click();
+  await page.locator('.menu-item', { hasText: 'New timeline' }).click();
+  const tlModal = page.locator('.tl-new-timeline');
+  const tlName = tlModal.locator('input[aria-label="Name"]');
+  await tlName.fill('g1');
+  t.check('a new timeline can\'t take the name of one that exists', (await tlModal.locator('.tl-panel-note').innerText()).includes('already a timeline called G1') && (await tlModal.locator('button', { hasText: 'Create' }).isDisabled()));
+  await tlName.fill('Bad/Name');
+  t.check('…or a name that can\'t be a folder', await tlModal.locator('button', { hasText: 'Create' }).isDisabled());
+  const huesBefore = await page.evaluate(() => Object.fromEntries(window.cairn.workspace.activeLeaf.view.data.timelines.map((x) => [x.key, x.color])));
+  await tlName.fill('Ga');
+  await tlName.press('Enter');
+  await busy();
+  const huesAfter = await page.evaluate(() => Object.fromEntries(window.cairn.workspace.activeLeaf.view.data.timelines.map((x) => [x.key, x.color])));
+  t.check('a new timeline leaves the colours of the others as they were', Object.keys(huesBefore).every((k) => huesAfter[k] === huesBefore[k]) && !!huesAfter.ga, JSON.stringify({ huesBefore, huesAfter }));
+  await tabs.locator('.tl-tl-tab', { hasText: 'Ga' }).click({ button: 'right' });
+  await page.locator('.menu-item', { hasText: 'Remove this timeline' }).click();
+  await busy();
+  await page.locator(`${view} .tl-toolbar button`, { hasText: 'New' }).click();
+  await page.locator('.menu-item', { hasText: 'New timeline' }).click();
+  await tlName.fill('G3');
+  await tlName.press('Enter');
+  await busy();
+  const g3 = await page.evaluate(() => {
+    const v = window.cairn.workspace.activeLeaf.view;
+    return { folder: window.cairn.vault.isFolder('G3'), tab: v.timeline, saved: JSON.stringify(window.cairn.settings.timeline.timelines ?? []) };
+  });
+  t.check('"New timeline" makes a top-level folder and opens its tab', g3.folder && g3.tab === 'g3' && g3.saved.includes('G3'), JSON.stringify(g3));
+  t.check('the empty timeline invites its first item', (await page.locator(`${view} .tl-empty-title`).innerText()).includes('Nothing on G3 yet') && (await tabs.locator('.tl-tl-tab.is-active').innerText()).includes('G3'));
+  await page.locator(`${view} .tl-empty button`, { hasText: 'New milestone' }).click();
+  await page.locator('.tl-new-modal input[aria-label="Name"]').fill('First gate');
+  await page.locator('.tl-new-modal input[aria-label="When"]').fill('2033-02');
+  t.check('the form starts on the new timeline', (await page.locator('.tl-new-modal select[aria-label="Timeline"]').inputValue()) === 'g3');
+  await page.locator('.tl-new-modal button', { hasText: 'Create' }).click();
+  await page.waitForFunction(() => window.cairn.vault.getFile('G3/First gate.md'), null, { timeout: 5000 }).catch(() => {});
+  await busy();
+  t.check('its first milestone is saved in its folder and shows on it', /tags: \[milestone\]/.test(await fm('G3/First gate.md')) && (await page.locator(`${view} .tl-ms[data-path="G3/First gate.md"]`).count()) === 1, await fm('G3/First gate.md'));
+  await tabs.locator('.tl-tl-add').click();
+  await page.locator('.tl-new-timeline input[aria-label="Name"]').fill('Spare');
+  await page.locator('.tl-new-timeline button', { hasText: 'Create' }).click();
+  await busy();
+  await tabs.locator('.tl-tl-tab', { hasText: 'Spare' }).click({ button: 'right' });
+  await page.locator('.menu-item', { hasText: 'Remove this timeline' }).click();
+  await busy();
+  const spare = await page.evaluate(() => ({ folder: window.cairn.vault.isFolder('Spare'), saved: JSON.stringify(window.cairn.settings.timeline.timelines ?? []) }));
+  t.check('an empty timeline can be removed again, with its empty folder', !spare.folder && !spare.saved.includes('Spare') && (await tabs.locator('.tl-tl-tab', { hasText: 'Spare' }).count()) === 0, JSON.stringify(spare));
+  await tabs.locator('.tl-tl-tab', { hasText: 'G3' }).click({ button: 'right' });
+  t.check('…but not one with something on it', (await page.locator('.menu-item', { hasText: 'Remove this timeline' }).count()) === 0);
+  await page.keyboard.press('Escape');
+  await settle();
+
   // ---------------------------------------------------------------- the Tasks view knows about gates
   await page.evaluate(() => window.cairn.vault.create('TaskNotes/Tasks/Wait two.md', '---\ntitle: Wait two\nstatus: open\npriority: normal\nafter: "[[Gate B]]"\ntags: [task]\n---\n'));
   await command(page, 'open-tasks');
